@@ -11,7 +11,9 @@ export function downsample<T>(arr: T[], maxPoints = 400): T[] {
 }
 
 export function formatTimeLabel(d: Date): string {
-  return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const h = String(d.getHours()).padStart(2, "0");
+  const m = String(d.getMinutes()).padStart(2, "0");
+  return `${h}:${m}`;
 }
 
 export function formatTimeLabelFull(d: Date): string {
