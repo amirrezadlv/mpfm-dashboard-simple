@@ -139,17 +139,47 @@ function toNum(v: unknown): number {
 
 function parseTimestamp(v: unknown, fallbackIdx: number, baseTime: Date): Date {
   if (v instanceof Date && !Number.isNaN(v.getTime())) return v;
-  if (typeof v === "number") {
-    // Could be an Excel serial date
-    if (v > 20000 && v < 80000) {
-      const excelEpoch = new Date(Date.UTC(1899, 11, 30));
-      return new Date(excelEpoch.getTime() + v * 86400000);
-    }
+
+  // Excel / Sheets serial date — anchor at LOCAL midnight, not Date.UTC
+  if (typeof v === "number" && v > 20000 && v < 80000) {
+    const localEpoch = new Date(1899, 11, 30);
+    return new Date(localEpoch.getTime() + Math.round(v * 86400000));
   }
+
   if (typeof v === "string" && v.trim() !== "") {
-    const d = new Date(v.replace(/(\d{4}-\d{2}-\d{2}) /, "$1T"));
+    const s = v.trim();
+
+    // "2026-09-25"  -> local midnight (do NOT let JS treat as UTC)
+    const dateOnly = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (dateOnly) {
+      return new Date(+dateOnly[1], +dateOnly[2] - 1, +dateOnly[3]);
+    }
+
+    // "2026-09-25 02:31:00" or "2026-09-25T02:31"  -> local wall clock
+    const dt = s.match(
+      /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/
+    );
+    if (dt) {
+      return new Date(
+        +dt[1], +dt[2] - 1, +dt[3],
+        +dt[4], +dt[5], +(dt[6] ?? 0)
+      );
+    }
+
+    // "02:31:00" -> today at that time (used only if no date column exists)
+    const timeOnly = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (timeOnly) {
+      const d = new Date(baseTime);
+      d.setHours(+timeOnly[1], +timeOnly[2], +(timeOnly[3] ?? 0), 0);
+      return d;
+    }
+
+    // Anything with an explicit timezone falls through to native parsing.
+    const d = new Date(s);
     if (!Number.isNaN(d.getTime())) return d;
   }
+
+  console.warn("Unparseable timestamp, using synthetic fallback:", v);
   return new Date(baseTime.getTime() + fallbackIdx * 60000);
 }
 
@@ -160,7 +190,9 @@ export function classifyAndBuild(table: RawTable): ClassifiedResult {
   const matchedFieldCount = fieldMap.filter((f) => f !== "ignore").length;
 
   const colIndex = (field: CanonicalField): number => fieldMap.findIndex((f) => f === field);
-  const tsCol = colIndex("timestamp");
+  const tsCols = fieldMap
+    .map((f, i) => (f === "timestamp" ? i : -1))
+    .filter((i) => i >= 0);
   const pCol = colIndex("pressure");
   const tCol = colIndex("temperature");
 
@@ -207,7 +239,25 @@ export function classifyAndBuild(table: RawTable): ClassifiedResult {
     if (!Number.isFinite(stdWatercut)) stdWatercut = 0;
     if (!Number.isFinite(gor)) gor = 0;
 
-    const timestamp = tsCol >= 0 ? parseTimestamp(row[tsCol], idx, baseTime) : new Date(baseTime.getTime() + idx * 60000);
+    let timestamp: Date;
+    if (tsCols.length >= 2) {
+      const a = row[tsCols[0]];
+      const b = row[tsCols[1]];
+      if (a instanceof Date && b instanceof Date) {
+        // Excel w/ cellDates:true — combine date part of A with time part of B
+        timestamp = new Date(
+          a.getFullYear(), a.getMonth(), a.getDate(),
+          b.getHours(), b.getMinutes(), b.getSeconds()
+        );
+      } else {
+        const combined = `${String(a ?? "").trim()} ${String(b ?? "").trim()}`.trim();
+        timestamp = parseTimestamp(combined, idx, baseTime);
+      }
+    } else if (tsCols.length === 1) {
+      timestamp = parseTimestamp(row[tsCols[0]], idx, baseTime);
+    } else {
+      timestamp = parseTimestamp(undefined, idx, baseTime);
+    }
 
     return {
       idx,
