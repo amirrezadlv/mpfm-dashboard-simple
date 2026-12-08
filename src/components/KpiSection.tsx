@@ -1,7 +1,5 @@
 /**
- * Dual-state KPI grid: "Current Operating State" (last 10 pts / 10 min rolling
- * average) vs "Total Average State" (full-dataset mean).
- *
+ * Precision 2x5 Engineering Readout Tiles.
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import React from "react";
@@ -11,60 +9,64 @@ import { computeKpis } from "../lib/kpi";
 import { round } from "../lib/stats";
 
 function formatValue(v: number): string {
-  if (Math.abs(v) >= 1000) return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  if (!Number.isFinite(v)) return "0";
+  if (Math.abs(v) >= 1000) return v.toLocaleString(undefined, { maximumFractionDigits: 1 });
   return round(v, 2).toString();
 }
 
+const PHASE_ACCENT: Record<string, string> = {
+  oil: "border-t-[#1b7f4c]", gas: "border-t-[#c83232]", water: "border-t-[#1d5fa7]",
+  liquid: "border-t-[#0f766e]", watercut: "border-t-[#1d5fa7]", gvf: "border-t-[#b45309]",
+  gor: "border-t-[#c83232]", pressure: "border-t-[#334e68]", temperature: "border-t-[#616e7c]",
+  cumOil: "border-t-[#1b7f4c]",
+};
+
 export const KpiSection: React.FC = () => {
-  const { rows } = useAppData();
-  const kpis = computeKpis(rows);
+  const { filteredRows: rows, unitSystem } = useAppData();
+  const kpis = computeKpis(rows, unitSystem);
 
   if (rows.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-navy-600 bg-navy-900/50 p-8 text-center text-sm text-slate-400">
-        No dataset loaded yet. Use the Setup tab to load the internal sample, upload an Excel file, or connect a
-        Google Sheet.
+      <div className="rounded-sm border border-dashed border-[#9aa5b1] bg-[#f4f6f9] p-6 text-center text-xs text-[#52606d] dark:border-slate-600 dark:bg-[#222933] dark:text-slate-400">
+        No dataset loaded yet. Click <strong>Connect Live Sheet</strong> in the top ribbon or open the Setup tab.
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
       {kpis.map((k) => {
         const isUp = k.deltaPct > 0.5;
         const isDown = k.deltaPct < -0.5;
+        const topBorder = PHASE_ACCENT[k.key] ?? "border-t-[#334e68]";
+        const isIntegrated = k.basis === "Integrated";
+
         return (
-          <div
-            key={k.key}
-            className="relative overflow-hidden rounded-xl border border-navy-700/60 bg-gradient-to-br from-navy-900 to-navy-850 p-4 shadow-lg shadow-black/30"
-          >
-            <div className="absolute -right-6 -top-6 h-20 w-20 rounded-full bg-brand-orange/10 blur-2xl" />
-            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">{k.label}</p>
-            <div className="mt-2 flex items-baseline gap-1.5">
-              <span className="text-2xl font-bold tabular-nums text-white">{formatValue(k.current)}</span>
-              <span className="text-xs text-slate-400">{k.unit}</span>
+          <div key={k.key} className={`rounded-sm border border-[#cbd2d9] border-t-2 ${topBorder} bg-white p-3 dark:border-slate-700 dark:bg-[#222933]`}>
+            <div className="flex items-center justify-between gap-1">
+              <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-[#52606d] dark:text-slate-400">{k.label}</p>
+              <span className="shrink-0 rounded-[2px] bg-[#eef2f6] px-1 py-0.5 font-mono text-[9px] font-medium text-[#52606d] dark:bg-slate-700 dark:text-slate-300">{k.basis}</span>
             </div>
-            <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wide text-brand-orange-light">
-              Current operating state
-            </p>
-            <div className="mt-3 flex items-center justify-between border-t border-navy-700/60 pt-2">
-              <div>
-                <p className="text-[10px] uppercase tracking-wide text-slate-500">Total average</p>
-                <p className="text-sm font-semibold tabular-nums text-slate-200">
-                  {formatValue(k.total)} <span className="text-[10px] font-normal text-slate-500">{k.unit}</span>
+            <div className="mt-1.5 flex items-baseline gap-1">
+              <span className="font-mono text-xl font-bold tabular-nums text-[#102a43] dark:text-slate-100">{formatValue(isIntegrated ? k.total : k.current)}</span>
+              <span className="font-mono text-[10px] text-[#52606d] dark:text-slate-400">{k.unit}</span>
+            </div>
+            <p className="text-[10px] text-[#616e7c] dark:text-slate-400">{isIntegrated ? "Selected window total" : "Current 10m state"}</p>
+            <div className="mt-2 flex items-center justify-between border-t border-[#e4e7ec] pt-1.5 dark:border-slate-700">
+              <div className="min-w-0">
+                <p className="text-[9px] uppercase tracking-wide text-[#616e7c] dark:text-slate-400">{isIntegrated ? "Last 10m" : "Window Avg"}</p>
+                <p className="truncate font-mono text-xs font-semibold tabular-nums text-[#334e68] dark:text-slate-200">
+                  {formatValue(isIntegrated ? k.current : k.total)} <span className="text-[9px] font-normal text-[#616e7c] dark:text-slate-400">{k.unit}</span>
                 </p>
               </div>
-              <div
-                className={`flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold ${
-                  isUp
-                    ? "bg-emerald-500/10 text-emerald-400"
-                    : isDown
-                    ? "bg-red-500/10 text-red-400"
-                    : "bg-slate-500/10 text-slate-400"
-                }`}
-              >
-                {isUp ? <TrendingUp size={12} /> : isDown ? <TrendingDown size={12} /> : <Minus size={12} />}
-                {round(Math.abs(k.deltaPct), 1)}%
+              <div className="flex flex-col items-end gap-0.5">
+                {!isIntegrated && (
+                  <span className={`flex items-center gap-0.5 font-mono text-[10px] font-semibold ${isUp ? "text-[#15803d] dark:text-emerald-400" : isDown ? "text-[#b91c1c] dark:text-red-400" : "text-[#616e7c] dark:text-slate-400"}`}>
+                    {isUp ? <TrendingUp size={10} /> : isDown ? <TrendingDown size={10} /> : <Minus size={10} />}
+                    {round(Math.abs(k.deltaPct), 1)}%
+                  </span>
+                )}
+                <span className="font-mono text-[9px] text-[#616e7c] dark:text-slate-400" title="Rolling Coefficient of Variation (sigma / mean)">COV {round(k.covPct, 1)}%</span>
               </div>
             </div>
           </div>

@@ -1,6 +1,7 @@
 /**
- * Global application state: dataset, auxiliary deciphering parameters, ingestion
- * status, and derived-row memoization.
+ * Global application state: dataset, time-window filtering, unit system,
+ * theme mode (Engineering Light Gray / Control-Room Charcoal), live presets,
+ * meter health diagnostics, and derived-row memoization.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -9,16 +10,45 @@ import type { AuxParams, DatasetMeta, MpfmRow } from "../types";
 import { defaultAuxParams } from "../data/defaultsAux";
 import { loadExcelFile, loadGoogleSheet, loadSampleDataset } from "../lib/ingest";
 import { computeDerivedRow, type DerivedRow } from "../lib/pvt";
+import { filterRowsByWindow, type TimeWindowMinutes } from "../lib/exportAndFilter";
+import { computeMeterDiagnostics, type MeterDiagnosticsReport } from "../lib/diagnostics";
+import type { UnitSystem } from "../lib/units";
+import {
+  DEFAULT_LIVE_SHEET_PRESET,
+  loadSavedPresets,
+  removeCustomPreset,
+  saveCustomPreset,
+  type SheetPreset,
+} from "../lib/presets";
+
+export type ThemeMode = "light" | "dark";
 
 interface AppDataContextValue {
   rows: MpfmRow[];
+  filteredRows: MpfmRow[];
   derived: DerivedRow[];
+  filteredDerived: DerivedRow[];
+  diagnostics: MeterDiagnosticsReport;
   meta: DatasetMeta | null;
   aux: AuxParams;
   setAux: (updater: (prev: AuxParams) => AuxParams) => void;
   resetAux: () => void;
+  unitSystem: UnitSystem;
+  setUnitSystem: (u: UnitSystem) => void;
+  themeMode: ThemeMode;
+  toggleThemeMode: () => void;
+  timeWindowMinutes: TimeWindowMinutes;
+  setTimeWindowMinutes: (w: TimeWindowMinutes) => void;
+  autoRefreshEnabled: boolean;
+  setAutoRefreshEnabled: (enabled: boolean) => void;
+  lastRefreshedAt: Date | null;
+  refreshNow: () => Promise<void>;
   isLoading: boolean;
   error: string | null;
+  presets: SheetPreset[];
+  addPreset: (name: string, sheetId: string) => void;
+  deletePreset: (sheetId: string) => void;
+  connectDefaultLiveSheet: () => Promise<void>;
   loadSample: () => void;
   loadExcel: (file: File) => Promise<void>;
   loadGoogleSheetUrl: (url: string) => Promise<void>;
@@ -30,17 +60,40 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [rows, setRows] = useState<MpfmRow[]>([]);
   const [meta, setMeta] = useState<DatasetMeta | null>(null);
   const [aux, setAuxState] = useState<AuxParams>(defaultAuxParams);
+  const [unitSystem, setUnitSystem] = useState<UnitSystem>("oilfield");
+  const [themeMode, setThemeMode] = useState<ThemeMode>("light");
+  const [timeWindowMinutes, setTimeWindowMinutes] = useState<TimeWindowMinutes>(null);
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState<boolean>(true);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [presets, setPresets] = useState<SheetPreset[]>(() => loadSavedPresets());
 
-  // Ref lock prevents multiple background fetches from overlapping on slow networks
   const isPollingRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.classList.toggle("dark", themeMode === "dark");
+    }
+  }, [themeMode]);
+
+  const toggleThemeMode = useCallback(() => {
+    setThemeMode((prev) => (prev === "light" ? "dark" : "light"));
+  }, []);
 
   const setAux = useCallback((updater: (prev: AuxParams) => AuxParams) => {
     setAuxState((prev) => updater(prev));
   }, []);
 
   const resetAux = useCallback(() => setAuxState(defaultAuxParams), []);
+
+  const addPreset = useCallback((name: string, sheetId: string) => {
+    setPresets(saveCustomPreset(name, sheetId));
+  }, []);
+
+  const deletePreset = useCallback((sheetId: string) => {
+    setPresets(removeCustomPreset(sheetId));
+  }, []);
 
   const loadSample = useCallback(() => {
     setIsLoading(true);
@@ -49,6 +102,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const result = loadSampleDataset();
       setRows(result.rows);
       setMeta(result.meta);
+      setLastRefreshedAt(new Date());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -63,6 +117,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const result = await loadExcelFile(file);
       setRows(result.rows);
       setMeta(result.meta);
+      setLastRefreshedAt(new Date());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -77,6 +132,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const result = await loadGoogleSheet(url);
       setRows(result.rows);
       setMeta(result.meta);
+      setLastRefreshedAt(new Date());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -84,9 +140,17 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, []);
 
-  // Background auto-refresh for Google Sheets with AbortController stale-closure protection
-  useEffect(() => {
+  const connectDefaultLiveSheet = useCallback(async () => {
+    await loadGoogleSheetUrl(DEFAULT_LIVE_SHEET_PRESET.url);
+  }, [loadGoogleSheetUrl]);
+
+  const refreshNow = useCallback(async () => {
     if (meta?.source !== "google-sheet" || !meta?.label) return;
+    await loadGoogleSheetUrl(meta.label);
+  }, [meta?.source, meta?.label, loadGoogleSheetUrl]);
+
+  useEffect(() => {
+    if (meta?.source !== "google-sheet" || !meta?.label || !autoRefreshEnabled) return;
 
     const url = meta.label;
     const intervalMs = 30000;
@@ -103,6 +167,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (cancelled) return;
         setRows(result.rows);
         setMeta(result.meta);
+        setLastRefreshedAt(new Date());
       } catch (e) {
         if (e instanceof DOMException && e.name === "AbortError") return;
         console.warn("Background data refresh failed:", e);
@@ -117,22 +182,30 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       clearInterval(intervalId);
       activeController?.abort();
     };
-  }, [meta?.source, meta?.label]);
+  }, [meta?.source, meta?.label, autoRefreshEnabled]);
+
+  const filteredRows = useMemo(
+    () => filterRowsByWindow(rows, timeWindowMinutes),
+    [rows, timeWindowMinutes]
+  );
 
   const derived = useMemo(() => rows.map((r) => computeDerivedRow(r, aux)), [rows, aux]);
+  const filteredDerived = useMemo(
+    () => filteredRows.map((r) => computeDerivedRow(r, aux)),
+    [filteredRows, aux]
+  );
+
+  const diagnostics = useMemo(
+    () => computeMeterDiagnostics(filteredRows, filteredDerived, aux),
+    [filteredRows, filteredDerived, aux]
+  );
 
   const value: AppDataContextValue = {
-    rows,
-    derived,
-    meta,
-    aux,
-    setAux,
-    resetAux,
-    isLoading,
-    error,
-    loadSample,
-    loadExcel,
-    loadGoogleSheetUrl,
+    rows, filteredRows, derived, filteredDerived, diagnostics, meta, aux,
+    setAux, resetAux, unitSystem, setUnitSystem, themeMode, toggleThemeMode,
+    timeWindowMinutes, setTimeWindowMinutes, autoRefreshEnabled, setAutoRefreshEnabled,
+    lastRefreshedAt, refreshNow, isLoading, error, presets, addPreset, deletePreset,
+    connectDefaultLiveSheet, loadSample, loadExcel, loadGoogleSheetUrl,
   };
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

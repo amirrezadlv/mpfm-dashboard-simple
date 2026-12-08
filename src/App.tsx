@@ -1,12 +1,5 @@
 /**
- * Multiphase Flow Meter (MPFM) Data Analysis Dashboard — Application Root.
- *
- * A fully client-side, static-hostable (GitHub Pages ready) analytics dashboard
- * for multiphase flow meter datasets. Supports agnostic ingestion (Excel upload,
- * live Google Sheet, or an internal sample dataset), a dual-state KPI engine,
- * an editable Black-Oil PVT / auxiliary deciphering panel, and a full suite of
- * physics-informed analytical visualizations.
- *
+ * Multiphase Flow Meter (MPFM) Engineering Workbench — Application Root (v4.1).
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import React, { useEffect, useState } from "react";
@@ -14,30 +7,37 @@ import { AppDataProvider, useAppData } from "./context/AppDataContext";
 import Sidebar, { type TabKey } from "./components/layout/Sidebar";
 import TopBar from "./components/layout/TopBar";
 import KpiSection from "./components/KpiSection";
+import MeterHealthStrip from "./components/MeterHealthStrip";
 import DataSourcePanel from "./components/DataSourcePanel";
 import AuxiliaryPanel from "./components/AuxiliaryPanel";
-import { ProductionTimelineChart, GvfWatercutChart } from "./components/charts/OverviewCharts";
+import { ProductionTimelineChart, GvfWatercutChart, ProcessEnvelopeChart } from "./components/charts/OverviewCharts";
 import { ActualVsStandardOilChart, PressureQuartileChart, VenturiMomentumChart } from "./components/charts/ProductionCharts";
+import { CumulativeVolumeChart, MassBalanceChart } from "./components/charts/MassAndAccumCharts";
 import { ImpedanceWlrChart, DensitometerScatter, GvfOffsetChart } from "./components/charts/FluidCharts";
 import { GasExpansionAndRsChart, GasResidualChart, BoResidualHistogram } from "./components/charts/PvtAuditCharts";
 import CorrelationHeatmap from "./components/charts/CorrelationHeatmap";
 import { Mail, Phone, Gauge } from "lucide-react";
+import { extractSheetParamFromSearch } from "./lib/ingest";
 
 const EmptyState: React.FC<{ label: string }> = ({ label }) => (
-  <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-navy-600 bg-navy-900/40 text-sm text-slate-400">
-    Load a dataset from the "Data &amp; Auxiliary Setup" tab to view {label}.
+  <div className="flex h-56 items-center justify-center rounded-sm border border-dashed border-[#9aa5b1] bg-[#f4f6f9] text-xs text-[#52606d] dark:border-slate-600 dark:bg-[#222933] dark:text-slate-400">
+    Click "Connect Live Sheet" in the top ribbon or load a dataset from Setup to view {label}.
   </div>
 );
 
 const OverviewTab: React.FC = () => {
-  const { derived, rows } = useAppData();
+  const { filteredDerived, filteredRows } = useAppData();
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
+      <MeterHealthStrip />
       <KpiSection />
-      {rows.length > 0 ? (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <ProductionTimelineChart data={derived} />
-          <GvfWatercutChart data={derived} />
+      {filteredRows.length > 0 ? (
+        <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+          <ProductionTimelineChart data={filteredDerived} />
+          <GvfWatercutChart data={filteredDerived} />
+          <div className="xl:col-span-2">
+            <ProcessEnvelopeChart data={filteredDerived} />
+          </div>
         </div>
       ) : (
         <EmptyState label="production charts" />
@@ -47,55 +47,57 @@ const OverviewTab: React.FC = () => {
 };
 
 const ProductionTab: React.FC = () => {
-  const { derived, rows } = useAppData();
-  if (rows.length === 0) return <EmptyState label="production analytics" />;
+  const { filteredDerived, filteredRows } = useAppData();
+  if (filteredRows.length === 0) return <EmptyState label="production analytics" />;
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <ActualVsStandardOilChart data={derived} />
-      <PressureQuartileChart data={derived} />
+    <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+      <CumulativeVolumeChart data={filteredDerived} />
+      <MassBalanceChart data={filteredDerived} />
+      <ActualVsStandardOilChart data={filteredDerived} />
+      <PressureQuartileChart data={filteredDerived} />
       <div className="xl:col-span-2">
-        <VenturiMomentumChart data={derived} />
+        <VenturiMomentumChart data={filteredDerived} />
       </div>
     </div>
   );
 };
 
 const FluidTab: React.FC = () => {
-  const { derived, rows } = useAppData();
-  if (rows.length === 0) return <EmptyState label="fluid & impedance charts" />;
+  const { filteredDerived, filteredRows } = useAppData();
+  if (filteredRows.length === 0) return <EmptyState label="fluid & impedance charts" />;
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <ImpedanceWlrChart data={derived} />
-      <DensitometerScatter data={derived} />
+    <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+      <ImpedanceWlrChart data={filteredDerived} />
+      <DensitometerScatter data={filteredDerived} />
       <div className="xl:col-span-2">
-        <GvfOffsetChart data={derived} />
+        <GvfOffsetChart data={filteredDerived} />
       </div>
     </div>
   );
 };
 
 const PvtTab: React.FC = () => {
-  const { derived, rows } = useAppData();
-  if (rows.length === 0) return <EmptyState label="PVT audit charts" />;
+  const { filteredDerived, filteredRows } = useAppData();
+  if (filteredRows.length === 0) return <EmptyState label="PVT audit charts" />;
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <GasExpansionAndRsChart data={derived} />
-      <GasResidualChart data={derived} />
+    <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+      <GasExpansionAndRsChart data={filteredDerived} />
+      <GasResidualChart data={filteredDerived} />
       <div className="xl:col-span-2">
-        <BoResidualHistogram data={derived} />
+        <BoResidualHistogram data={filteredDerived} />
       </div>
     </div>
   );
 };
 
 const CorrelationTab: React.FC = () => {
-  const { derived, rows } = useAppData();
-  if (rows.length === 0) return <EmptyState label="the correlation matrix" />;
-  return <CorrelationHeatmap data={derived} />;
+  const { filteredDerived, filteredRows } = useAppData();
+  if (filteredRows.length === 0) return <EmptyState label="the correlation matrix" />;
+  return <CorrelationHeatmap data={filteredDerived} />;
 };
 
 const SetupTab: React.FC = () => (
-  <div className="space-y-6">
+  <div className="space-y-4">
     <DataSourcePanel />
     <AuxiliaryPanel />
   </div>
@@ -112,36 +114,39 @@ const TAB_CONTENT: Record<TabKey, React.FC> = {
 
 const DashboardShell: React.FC = () => {
   const [tab, setTab] = useState<TabKey>("overview");
-  const { loadSample, rows } = useAppData();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const { loadSample, loadGoogleSheetUrl, rows } = useAppData();
 
   useEffect(() => {
-    if (rows.length === 0) loadSample();
+    if (rows.length > 0) return;
+    const sheetParam = extractSheetParamFromSearch(window.location.search);
+    if (sheetParam) {
+      void loadGoogleSheetUrl(sheetParam);
+    } else {
+      loadSample();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const ActiveTab = TAB_CONTENT[tab];
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-navy-950 text-slate-100">
-      <Sidebar active={tab} onChange={setTab} />
+    <div className="flex h-screen w-screen overflow-hidden bg-[#e4e7ec] text-[#102a43] dark:bg-[#181d23] dark:text-slate-100">
+      <Sidebar active={tab} onChange={setTab} mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar tab={tab} />
-        <main className="flex-1 overflow-y-auto px-6 py-5">
+        <TopBar tab={tab} onOpenMobileMenu={() => setMobileOpen(true)} />
+        <main className="flex-1 overflow-y-auto px-4 py-3.5 sm:px-5">
           <ActiveTab />
         </main>
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-navy-700/60 bg-navy-925 px-6 py-3 text-[11px] text-slate-400">
-          <div className="flex items-center gap-2">
-            <Gauge size={13} className="text-brand-orange" />
-            <span>MPFM Data Analysis Dashboard — runs entirely client-side, ready for static hosting.</span>
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#cbd2d9] bg-[#f4f6f9] px-4 py-2 text-[11px] text-[#52606d] dark:border-slate-700 dark:bg-[#1e252e] dark:text-slate-400 sm:px-5">
+          <div className="flex items-center gap-1.5">
+            <Gauge size={12} className="text-[#334e68] dark:text-slate-300" />
+            <span>MPFM Engineering Workbench v4.1 — Client-Side Multiphase Telemetry &amp; PVT Diagnostics</span>
           </div>
-          <div className="flex items-center gap-4">
-            <span className="font-medium text-slate-300">Created by Amirreza Dalvand</span>
-            <span className="flex items-center gap-1">
-              <Mail size={12} /> a.rezadalvand@gmail.com
-            </span>
-            <span className="flex items-center gap-1">
-              <Phone size={12} /> +989375166637
-            </span>
+          <div className="flex flex-wrap items-center gap-3.5">
+            <span className="font-semibold text-[#334e68] dark:text-slate-200">Amirreza Dalvand</span>
+            <span className="flex items-center gap-1"><Mail size={11} /> a.rezadalvand@gmail.com</span>
+            <span className="flex items-center gap-1"><Phone size={11} /> +989375166637</span>
           </div>
         </footer>
       </div>
