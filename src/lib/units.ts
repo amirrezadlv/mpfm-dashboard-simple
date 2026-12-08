@@ -1,14 +1,17 @@
 /**
- * Unit detection & normalization helpers.
+ * Unit detection, normalization, and 3-mode display unit system conversion.
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 
+export type UnitSystem = "oilfield" | "mixed" | "si";
+
 const ATM_BAR = 1.01325;
 const ATM_PSI = 14.6959;
-const M3_TO_BBL = 1 / 0.158987294928;
-const M3_TO_FT3 = 35.3146667215;
+const BBL_TO_M3 = 0.158987294928;
+const M3_TO_BBL = 1 / BBL_TO_M3;
+const FT3_TO_M3 = 0.028316846592;
+const M3_TO_FT3 = 1 / FT3_TO_M3;
 
-/** Detects pressure unit hints from a header string and normalizes a raw value to bar(a). */
 export function normalizePressureToBara(value: number, header: string): { bara: number; unitLabel: string } {
   const h = header.toLowerCase();
   if (h.includes("psi")) {
@@ -29,11 +32,9 @@ export function normalizePressureToBara(value: number, header: string): { bara: 
     const bara = gauge ? value + ATM_BAR : value;
     return { bara, unitLabel: gauge ? "barg" : "bara" };
   }
-  // Fallback: assume psig, the most common oilfield convention
   return { bara: (value + ATM_PSI) * 0.0689476, unitLabel: "psig (assumed)" };
 }
 
-/** Detects temperature unit hints from a header string and normalizes a raw value to °C. */
 export function normalizeTemperatureToC(value: number, header: string): { celsius: number; unitLabel: string } {
   const h = header.toLowerCase();
   if (h.includes("deg f") || h.includes("°f") || h.includes("(f)") || /\bf\b/.test(h)) {
@@ -45,11 +46,9 @@ export function normalizeTemperatureToC(value: number, header: string): { celsiu
   if (h.includes("k") && h.includes("deg")) {
     return { celsius: value - 273.15, unitLabel: "K" };
   }
-  // Fallback: assume Fahrenheit, common for US oilfield instrumentation
   return { celsius: ((value - 32) * 5) / 9, unitLabel: "°F (assumed)" };
 }
 
-/** Normalizes liquid flow rate to bbl/d based on header unit hints. */
 export function normalizeLiquidRateToBpd(value: number, header: string): number {
   if (!Number.isFinite(value)) return value;
   const h = header.toLowerCase();
@@ -65,7 +64,6 @@ export function normalizeLiquidRateToBpd(value: number, header: string): number 
   return value;
 }
 
-/** Normalizes gas flow rate to scf/d (or ft3/d for actual gas) based on header unit hints. */
 export function normalizeGasRateToScfd(value: number, header: string): number {
   if (!Number.isFinite(value)) return value;
   const h = header.toLowerCase();
@@ -96,4 +94,40 @@ export function celsiusToF(c: number): number {
 
 export function baraToPsig(bara: number): number {
   return bara / 0.0689476 - ATM_PSI;
+}
+
+export function convertKpiForUnitSystem(
+  key: string,
+  value: number,
+  system: UnitSystem
+): { value: number; unit: string } {
+  if (key === "oil" || key === "water" || key === "liquid") {
+    if (system === "si") return { value: value * BBL_TO_M3, unit: "Sm³/d" };
+    return { value, unit: "SBPD" };
+  }
+  if (key === "gas") {
+    if (system === "si") return { value: value * FT3_TO_M3, unit: "Sm³/d" };
+    if (system === "oilfield") return { value: value / 1000, unit: "MSCFD" };
+    return { value, unit: "SCFD" };
+  }
+  if (key === "gor") {
+    if (system === "si") return { value: value * (FT3_TO_M3 / BBL_TO_M3), unit: "Sm³/Sm³" };
+    return { value, unit: "scf/bbl" };
+  }
+  if (key === "pressure") {
+    if (system === "oilfield") return { value: baraToPsig(value), unit: "psig" };
+    return { value, unit: "bar(a)" };
+  }
+  if (key === "temperature") {
+    if (system === "oilfield") return { value: celsiusToF(value), unit: "°F" };
+    return { value, unit: "°C" };
+  }
+  if (key === "cumOil") {
+    if (system === "si") return { value: value * BBL_TO_M3, unit: "Sm³" };
+    return { value, unit: "SBBL" };
+  }
+  if (key === "watercut" || key === "gvf") {
+    return { value, unit: "%" };
+  }
+  return { value, unit: "" };
 }

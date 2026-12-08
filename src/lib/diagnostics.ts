@@ -1,0 +1,157 @@
+/**
+ * 6-Gate MPFM Meter Health & Well-Test QC Diagnostic Engine.
+ * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
+ */
+import type { AuxParams, MpfmRow } from "../types";
+import type { DerivedRow } from "./pvt";
+import { mean, stdDev } from "./stats";
+import { getCurrentStateWindow } from "./kpi";
+
+export type CheckStatus = "PASS" | "WARN" | "FAIL";
+export type StabilizationStatus = "STABILIZED" | "TRANSIENT" | "UNSTABLE";
+
+export interface DiagnosticCheck {
+  id: "freshness" | "stabilization" | "wc_consistency" | "gvf_closure" | "venturi_dp" | "phase_inversion";
+  label: string;
+  status: CheckStatus;
+  valueText: string;
+  detail: string;
+}
+
+export interface MeterDiagnosticsReport {
+  overallStatus: CheckStatus;
+  stabilizationStatus: StabilizationStatus;
+  passCount: number;
+  warnCount: number;
+  failCount: number;
+  checks: DiagnosticCheck[];
+}
+
+function covPercent(values: number[]): number {
+  const valid = values.filter((v) => Number.isFinite(v));
+  if (valid.length < 2) return 0;
+  const m = mean(valid);
+  if (Math.abs(m) < 1e-9) return 0;
+  return (stdDev(valid) / Math.abs(m)) * 100;
+}
+
+export function computeMeterDiagnostics(
+  rows: MpfmRow[],
+  derived: DerivedRow[],
+  _aux: AuxParams,
+  nowMs: number = Date.now()
+): MeterDiagnosticsReport {
+  if (rows.length === 0) {
+    const emptyChecks: DiagnosticCheck[] = [
+      { id: "freshness", label: "Telemetry Freshness", status: "FAIL", valueText: "No Data", detail: "No telemetry rows loaded." },
+      { id: "stabilization", label: "Well-Test Stability", status: "FAIL", valueText: "N/A", detail: "Awaiting live or uploaded dataset." },
+      { id: "wc_consistency", label: "WC Mass Balance", status: "FAIL", valueText: "N/A", detail: "No rate data." },
+      { id: "gvf_closure", label: "Gamma-GVF Closure", status: "FAIL", valueText: "N/A", detail: "No density data." },
+      { id: "venturi_dp", label: "Venturi dP Health", status: "FAIL", valueText: "N/A", detail: "No dP channel." },
+      { id: "phase_inversion", label: "Phase Regime", status: "FAIL", valueText: "N/A", detail: "No WC data." },
+    ];
+    return { overallStatus: "FAIL", stabilizationStatus: "UNSTABLE", passCount: 0, warnCount: 0, failCount: 6, checks: emptyChecks };
+  }
+
+  const lastRow = rows[rows.length - 1];
+  const recentRows = getCurrentStateWindow(rows);
+  const recentDerived = derived.slice(Math.max(0, derived.length - recentRows.length));
+
+  const ageSec = Math.max(0, Math.round((nowMs - lastRow.timestamp.getTime()) / 1000));
+  let freshnessStatus: CheckStatus = "PASS";
+  let freshnessValue = ageSec < 60 ? `${ageSec}s ago` : `${Math.round(ageSec / 60)}m ago`;
+  let freshnessDetail = "Telemetry stream updating within live threshold (< 2 min).";
+  if (ageSec > 600) {
+    freshnessStatus = "FAIL";
+    freshnessValue = ageSec >= 3600 ? `${(ageSec / 3600).toFixed(1)}h ago` : `${Math.round(ageSec / 60)}m ago`;
+    freshnessDetail = "Latest timestamp is > 10 min old (historical archive or stalled sync).";
+  } else if (ageSec > 120) {
+    freshnessStatus = "WARN";
+    freshnessDetail = "Latest sample is 2-10 min old; verify PC sync heartbeat.";
+  }
+
+  const oilCov = covPercent(recentRows.map((r) => r.stdOil));
+  const gasCov = covPercent(recentRows.map((r) => r.stdGas));
+  const pCov = covPercent(recentRows.map((r) => r.pressureBara));
+  const maxCov = Math.max(oilCov, gasCov, pCov);
+  let stabilizationStatus: StabilizationStatus = "STABILIZED";
+  let stabCheckStatus: CheckStatus = "PASS";
+  let stabDetail = `Rolling COV: Oil ${oilCov.toFixed(1)}%, Gas ${gasCov.toFixed(1)}%, P ${pCov.toFixed(1)}%.`;
+  if (maxCov > 6.0) {
+    stabilizationStatus = "UNSTABLE";
+    stabCheckStatus = "FAIL";
+    stabDetail += " Exceeds 6% threshold (active slugging or choke transient).";
+  } else if (maxCov > 2.5) {
+    stabilizationStatus = "TRANSIENT";
+    stabCheckStatus = "WARN";
+    stabDetail += " Mild variation (2.5-6%); monitor before locking well-test average.";
+  }
+
+  const wcDiffs = recentRows
+    .filter((r) => r.stdOil + r.stdWater > 1e-3 && r.stdWater > 0)
+    .map((r) => Math.abs(r.stdWatercut - (r.stdWater / (r.stdOil + r.stdWater)) * 100));
+  const meanWcDiff = wcDiffs.length > 0 ? mean(wcDiffs) : 0;
+  let wcStatus: CheckStatus = "PASS";
+  let wcDetail = "Meter-reported WC aligns with Qw/(Qo+Qw) within 2.0%.";
+  if (meanWcDiff > 5.0) {
+    wcStatus = "FAIL";
+    wcDetail = `Reported WC diverges from Qw/(Qo+Qw) by ${meanWcDiff.toFixed(2)}% (> 5%). Check PVT/water channel.`;
+  } else if (meanWcDiff > 2.0) {
+    wcStatus = "WARN";
+    wcDetail = `Reported WC differs from Qw/(Qo+Qw) by ${meanWcDiff.toFixed(2)}% (2-5% advisory).`;
+  }
+
+  const gvfOffsets = recentDerived.map((d) => Math.abs(d.gvfOffset)).filter((v) => Number.isFinite(v));
+  const meanGvfOffset = gvfOffsets.length > 0 ? mean(gvfOffsets) : 0;
+  let gvfStatus: CheckStatus = "PASS";
+  let gvfDetail = "Reported GVF agrees with homogeneous mixture density within 3.0%.";
+  if (meanGvfOffset > 6.0) {
+    gvfStatus = "FAIL";
+    gvfDetail = `Mean |GVF offset| is ${meanGvfOffset.toFixed(1)}% (> 6%). Check gamma calibration or PVT densities.`;
+  } else if (meanGvfOffset > 3.0) {
+    gvfStatus = "WARN";
+    gvfDetail = `Mean |GVF offset| is ${meanGvfOffset.toFixed(1)}% (3-6% slip/calibration drift).`;
+  }
+
+  const dps = recentRows
+    .map((r) => r.differentialPressure)
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+  let dpStatus: CheckStatus = "PASS";
+  let dpValue = dps.length > 0 ? `${mean(dps).toFixed(1)}` : "N/A";
+  let dpDetail = "Venturi dP channel positive and responsive.";
+  if (dps.length === 0) {
+    dpStatus = "WARN";
+    dpDetail = "No differential pressure (dP) channel present in dataset.";
+  } else if (dps.some((v) => v <= 0)) {
+    dpStatus = "FAIL";
+    dpDetail = "Zero or negative Venturi dP detected (check impulse line / zero drift).";
+  } else if (dps.length >= 5 && stdDev(dps) < 1e-6) {
+    dpStatus = "WARN";
+    dpDetail = "Venturi dP signal appears frozen (zero variance across recent window).";
+  }
+
+  const avgWc = mean(recentRows.map((r) => r.stdWatercut));
+  let phaseStatus: CheckStatus = "PASS";
+  let phaseValue = avgWc < 45 ? `Oil-Cont (${avgWc.toFixed(1)}%)` : avgWc > 65 ? `Water-Cont (${avgWc.toFixed(1)}%)` : `Inversion (${avgWc.toFixed(1)}%)`;
+  let phaseDetail = "Flow operating safely away from oil/water emulsion inversion band.";
+  if (avgWc >= 45 && avgWc <= 65) {
+    phaseStatus = "WARN";
+    phaseDetail = "Watercut is inside 45-65% emulsion inversion zone; watch permittivity/conductivity switching.";
+  }
+
+  const checks: DiagnosticCheck[] = [
+    { id: "freshness", label: "Telemetry Freshness", status: freshnessStatus, valueText: freshnessValue, detail: freshnessDetail },
+    { id: "stabilization", label: "Well-Test Stability", status: stabCheckStatus, valueText: `${stabilizationStatus} (${maxCov.toFixed(1)}%)`, detail: stabDetail },
+    { id: "wc_consistency", label: "WC Mass Balance", status: wcStatus, valueText: `Δ ${meanWcDiff.toFixed(2)}%`, detail: wcDetail },
+    { id: "gvf_closure", label: "Gamma-GVF Closure", status: gvfStatus, valueText: `Δ ${meanGvfOffset.toFixed(1)}%`, detail: gvfDetail },
+    { id: "venturi_dp", label: "Venturi dP Health", status: dpStatus, valueText: dpValue, detail: dpDetail },
+    { id: "phase_inversion", label: "Phase Regime", status: phaseStatus, valueText: phaseValue, detail: phaseDetail },
+  ];
+
+  const failCount = checks.filter((c) => c.status === "FAIL").length;
+  const warnCount = checks.filter((c) => c.status === "WARN").length;
+  const passCount = checks.filter((c) => c.status === "PASS").length;
+  const overallStatus: CheckStatus = failCount > 0 ? "FAIL" : warnCount > 0 ? "WARN" : "PASS";
+
+  return { overallStatus, stabilizationStatus, passCount, warnCount, failCount, checks };
+}
