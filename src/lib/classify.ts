@@ -9,7 +9,12 @@
  */
 
 import type { MpfmRow } from "../types";
-import { normalizePressureToBara, normalizeTemperatureToC } from "./units";
+import {
+  normalizeGasRateToScfd,
+  normalizeLiquidRateToBpd,
+  normalizePressureToBara,
+  normalizeTemperatureToC,
+} from "./units";
 
 export type CanonicalField =
   | "timestamp"
@@ -58,7 +63,7 @@ export function classifyHeader(rawHeader: string): CanonicalField {
   const h = (rawHeader || "").toLowerCase().trim();
   if (!h) return "ignore";
 
-  if (hasAny(h, "date", "time", "timestamp")) return "timestamp";
+  if (hasAny(h, "date", "time", "timestamp", "clock")) return "timestamp";
 
   // Cumulative / accumulated volumes
   if (hasAny(h, "accum", "cumul", "totalizer", "total vol")) {
@@ -79,7 +84,12 @@ export function classifyHeader(rawHeader: string): CanonicalField {
   }
 
   // Differential pressure (must be checked before generic pressure)
-  if (hasAny(h, "differential", "delta p", "dp)", " dp", "d/p") || (h.includes("pressure") && h.includes("diff"))) {
+  if (
+    h === "dp" ||
+    /^dp\b/.test(h) ||
+    hasAny(h, "differential", "delta p", "dp)", " dp", "d/p") ||
+    (h.includes("pressure") && h.includes("diff"))
+  ) {
     return "differentialPressure";
   }
 
@@ -102,11 +112,12 @@ export function classifyHeader(rawHeader: string): CanonicalField {
     if (h.includes("oil")) return "oilDensity";
     if (h.includes("gas")) return "gasDensity";
     if (h.includes("water")) return "waterDensity";
-    return "ignore";
+    // Bare "Density" or "Density (Kg/m3)" in Roxar / MPFM logs denotes mixture density
+    return "mixtureDensity";
   }
 
   // Generic flow / rate columns
-  if (hasAny(h, "flow", "rate", "bpd", "scfd", "cfd", "bbl/d", "scf/d")) {
+  if (hasAny(h, "flow", "rate", "bpd", "scfd", "cfd", "bbl/d", "scf/d", "m3/d", "sm3/d", "m^3/d")) {
     const isStd = hasAny(h, "std", "standard", "sc.", "sc ") && !hasAny(h, "actual", "act.", " act");
     const isAct = hasAny(h, "act", "actual") && !isStd;
     if (h.includes("oil")) return isAct ? "actOil" : "stdOil";
@@ -118,15 +129,18 @@ export function classifyHeader(rawHeader: string): CanonicalField {
   return "ignore";
 }
 
+export type RawCell = string | number | Date | null | undefined;
+
 export interface RawTable {
   headers: string[];
-  rows: (string | number | null | undefined)[][];
+  rows: RawCell[][];
 }
 
 export interface ClassifiedResult {
   data: MpfmRow[];
   unmatchedHeaders: string[];
   matchedFieldCount: number;
+  warnings: string[];
 }
 
 function toNum(v: unknown): number {
@@ -137,32 +151,42 @@ function toNum(v: unknown): number {
   return Number.isFinite(n) ? n : NaN;
 }
 
+/** DST-safe Excel / Sheets serial date converter anchored at local wall clock. */
+function excelSerialToLocalDate(serial: number): Date {
+  const wholeDays = Math.floor(serial);
+  const fracSeconds = Math.round((serial - wholeDays) * 86400);
+  return new Date(1899, 11, 30 + wholeDays, 0, 0, fracSeconds);
+}
+
 function parseTimestamp(v: unknown, fallbackIdx: number, baseTime: Date): Date {
   if (v instanceof Date && !Number.isNaN(v.getTime())) return v;
 
-  // Excel / Sheets serial date — anchor at LOCAL midnight, not Date.UTC
+  // Excel / Sheets serial date (DST-safe local calendar arithmetic)
   if (typeof v === "number" && v > 20000 && v < 80000) {
-    const localEpoch = new Date(1899, 11, 30);
-    return new Date(localEpoch.getTime() + Math.round(v * 86400000));
+    return excelSerialToLocalDate(v);
   }
 
   if (typeof v === "string" && v.trim() !== "") {
     const s = v.trim();
 
-    // "2026-09-25"  -> local midnight (do NOT let JS treat as UTC)
+    // "2026-09-25" -> local midnight (do NOT let JS treat as UTC)
     const dateOnly = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
     if (dateOnly) {
       return new Date(+dateOnly[1], +dateOnly[2] - 1, +dateOnly[3]);
     }
 
-    // "2026-09-25 02:31:00" or "2026-09-25T02:31"  -> local wall clock
+    // "2026-09-25 02:31:00" or "2026-09-25T02:31" -> local wall clock
     const dt = s.match(
       /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/
     );
     if (dt) {
       return new Date(
-        +dt[1], +dt[2] - 1, +dt[3],
-        +dt[4], +dt[5], +(dt[6] ?? 0)
+        +dt[1],
+        +dt[2] - 1,
+        +dt[3],
+        +dt[4],
+        +dt[5],
+        +(dt[6] ?? 0)
       );
     }
 
@@ -188,16 +212,27 @@ export function classifyAndBuild(table: RawTable): ClassifiedResult {
   const fieldMap: CanonicalField[] = table.headers.map(classifyHeader);
   const unmatchedHeaders = table.headers.filter((_, i) => fieldMap[i] === "ignore");
   const matchedFieldCount = fieldMap.filter((f) => f !== "ignore").length;
+  const warnings: string[] = [];
 
   const colIndex = (field: CanonicalField): number => fieldMap.findIndex((f) => f === field);
+  const headerOf = (field: CanonicalField, fallback = ""): string => {
+    const c = colIndex(field);
+    return c >= 0 ? table.headers[c] : fallback;
+  };
+
   const tsCols = fieldMap
     .map((f, i) => (f === "timestamp" ? i : -1))
     .filter((i) => i >= 0);
-  const pCol = colIndex("pressure");
-  const tCol = colIndex("temperature");
+  const pHeader = headerOf("pressure", "psig");
+  const tHeader = headerOf("temperature", "deg F");
+  const stdOilHeader = headerOf("stdOil");
+  const actOilHeader = headerOf("actOil");
+  const stdWaterHeader = headerOf("stdWater");
+  const actWaterHeader = headerOf("actWater");
+  const stdGasHeader = headerOf("stdGas");
+  const actGasHeader = headerOf("actGas");
 
-  const pHeader = pCol >= 0 ? table.headers[pCol] : "psig";
-  const tHeader = tCol >= 0 ? table.headers[tCol] : "deg F";
+  let reconciledWaterRows = 0;
 
   const baseTime = new Date();
   const data: MpfmRow[] = table.rows.map((row, idx) => {
@@ -215,14 +250,35 @@ export function classifyAndBuild(table: RawTable): ClassifiedResult {
     const pNorm = normalizePressureToBara(Number.isFinite(pressureRaw) ? pressureRaw : 0, pHeader);
     const tNorm = normalizeTemperatureToC(Number.isFinite(temperatureRaw) ? temperatureRaw : 0, tHeader);
 
-    let stdOil = get("stdOil");
-    let stdGas = get("stdGas");
-    let stdWater = get("stdWater");
-    const actOil = get("actOil");
-    const actGas = get("actGas");
-    const actWater = get("actWater");
+    let stdOil = normalizeLiquidRateToBpd(get("stdOil"), stdOilHeader);
+    let stdGas = normalizeGasRateToScfd(get("stdGas"), stdGasHeader);
+    let stdWater = normalizeLiquidRateToBpd(get("stdWater"), stdWaterHeader);
+    const actOil = normalizeLiquidRateToBpd(get("actOil"), actOilHeader);
+    const actGas = normalizeGasRateToScfd(get("actGas"), actGasHeader);
+    const actWater = normalizeLiquidRateToBpd(get("actWater"), actWaterHeader);
     let stdWatercut = get("stdWatercut");
     let gor = get("gor");
+
+    // Reconcile corrupted/mis-scaled Std.WaterFlowrate channel against Act.Water & Std.Watercut
+    if (
+      Number.isFinite(stdWater) &&
+      Number.isFinite(actWater) &&
+      actWater > 1 &&
+      Number.isFinite(stdOil) &&
+      stdOil > 0 &&
+      Number.isFinite(stdWatercut) &&
+      stdWatercut > 0 &&
+      stdWatercut < 99.5
+    ) {
+      const wcImpliedWater = (stdOil * stdWatercut) / (100 - stdWatercut);
+      const actErr = Math.abs(actWater - wcImpliedWater) / Math.max(wcImpliedWater, 1);
+      const stdErr = Math.abs(stdWater - wcImpliedWater) / Math.max(wcImpliedWater, 1);
+      // If Std.Water contradicts WC by >50% while Act.Water agrees within 25%, use Act.Water (Bw ~ 1.0)
+      if (stdErr > 0.5 && actErr < 0.25) {
+        stdWater = actWater;
+        reconciledWaterRows++;
+      }
+    }
 
     // Derive missing standard fields where physically reasonable
     if (!Number.isFinite(stdWater) && Number.isFinite(actWater)) stdWater = actWater;
@@ -244,10 +300,13 @@ export function classifyAndBuild(table: RawTable): ClassifiedResult {
       const a = row[tsCols[0]];
       const b = row[tsCols[1]];
       if (a instanceof Date && b instanceof Date) {
-        // Excel w/ cellDates:true — combine date part of A with time part of B
         timestamp = new Date(
-          a.getFullYear(), a.getMonth(), a.getDate(),
-          b.getHours(), b.getMinutes(), b.getSeconds()
+          a.getFullYear(),
+          a.getMonth(),
+          a.getDate(),
+          b.getHours(),
+          b.getMinutes(),
+          b.getSeconds()
         );
       } else {
         const combined = `${String(a ?? "").trim()} ${String(b ?? "").trim()}`.trim();
@@ -275,7 +334,7 @@ export function classifyAndBuild(table: RawTable): ClassifiedResult {
       stdWatercut,
       gor,
       actOil: Number.isFinite(actOil) ? actOil : stdOil,
-      actGas: Number.isFinite(actGas) ? actGas : stdGas,
+      actGas: Number.isFinite(actGas) ? actGas : 0,
       actWater: Number.isFinite(actWater) ? actWater : stdWater,
       actGVF: get("actGVF") || 0,
       mixtureDensity: get("mixtureDensity") || 0,
@@ -300,6 +359,12 @@ export function classifyAndBuild(table: RawTable): ClassifiedResult {
     };
   });
 
+  if (reconciledWaterRows > 0) {
+    warnings.push(
+      `Reconciled ${reconciledWaterRows} row(s) where Std. Water Flowrate contradicted Std. Watercut by >50% (used Act. Water Flowrate instead).`
+    );
+  }
+
   data.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
   const t0 = data.length > 0 ? data[0].timestamp.getTime() : 0;
   data.forEach((d, i) => {
@@ -307,5 +372,5 @@ export function classifyAndBuild(table: RawTable): ClassifiedResult {
     d.minutesFromStart = (d.timestamp.getTime() - t0) / 60000;
   });
 
-  return { data, unmatchedHeaders, matchedFieldCount };
+  return { data, unmatchedHeaders, matchedFieldCount, warnings };
 }

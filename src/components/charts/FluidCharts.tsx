@@ -20,7 +20,7 @@ import {
 } from "recharts";
 import type { DerivedRow } from "../../lib/pvt";
 import { CHART } from "../../lib/theme";
-import { downsample, formatTimeLabel } from "../../lib/downsample";
+import { downsample, formatTimeLabelForSpan } from "../../lib/downsample";
 import { round } from "../../lib/stats";
 import ChartCard from "../ChartCard";
 
@@ -148,15 +148,16 @@ export const DensitometerScatter: React.FC<{ data: DerivedRow[] }> = ({ data }) 
 };
 
 export const GvfOffsetChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const spanMin = data.length > 1 ? data[data.length - 1].row.minutesFromStart : 0;
   const chartData = useMemo(
     () =>
       downsample(data).map((d) => ({
-        t: formatTimeLabel(d.row.timestamp),
+        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
         reported: d.row.actGVF,
         implied: d.gvfDensityImplied,
         offset: d.gvfOffset,
       })),
-    [data]
+    [data, spanMin]
   );
   return (
     <ChartCard
@@ -167,12 +168,14 @@ export const GvfOffsetChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
         <ComposedChart data={chartData} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}>
           <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
           <XAxis dataKey="t" stroke={CHART.axis} fontSize={11} minTickGap={30} />
-          <YAxis stroke={CHART.axis} fontSize={11} domain={[0, 100]} label={{ value: "GVF (%)", angle: -90, fill: CHART.axis, fontSize: 11, position: "insideLeft" }} />
+          <YAxis yAxisId="gvf" stroke={CHART.axis} fontSize={11} domain={[0, 100]} label={{ value: "GVF (%)", angle: -90, fill: CHART.axis, fontSize: 11, position: "insideLeft" }} />
+          <YAxis yAxisId="offset" orientation="right" stroke={CHART.danger} fontSize={11} domain={["auto", "auto"]} label={{ value: "Offset (%)", angle: 90, fill: CHART.danger, fontSize: 11, position: "insideRight" }} />
+          <ReferenceLine yAxisId="offset" y={0} stroke={CHART.axis} strokeDasharray="3 3" />
           <Tooltip contentStyle={tooltipStyle} formatter={numFormatter} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "10px" }} />
           <Line 
             type="monotone" 
-            dataKey="reported" 
+            yAxisId="gvf" dataKey="reported" 
             name="Reported Act. GVF (%)" 
             stroke={CHART.accent} 
             strokeWidth={0} 
@@ -182,7 +185,7 @@ export const GvfOffsetChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
           />
           <Line 
             type="monotone" 
-            dataKey="implied" 
+            yAxisId="gvf" dataKey="implied" 
             name="Density-Implied GVF (%)" 
             stroke={CHART.water} 
             strokeWidth={0} 
@@ -192,7 +195,7 @@ export const GvfOffsetChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
           />
           <Line 
             type="monotone" 
-            dataKey="offset" 
+            yAxisId="offset" dataKey="offset" 
             name="Offset (Reported − Implied)" 
             stroke={CHART.danger} 
             strokeWidth={0} 

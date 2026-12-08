@@ -45,4 +45,5 @@ export const defaultAuxParams: AuxParams = {
   labSampleDate: new Date().toISOString().slice(0, 10),
 
   wetGasGvfThreshold: 95,
+  gasBasis: "free-only",
 };

@@ -42,7 +42,7 @@ export const DataSourcePanel: React.FC = () => {
           </div>
           <h3 className="text-sm font-semibold text-slate-100">Upload Excel File</h3>
           <p className="mt-1 text-xs leading-relaxed text-slate-400">
-            Import any .xlsx/.xls/.csv export. Columns are matched by header content and raw values only — no fixed
+            Import any .xlsx/.xls/.csv export. Columns are matched by header content and raw values only, with no fixed
             naming convention required.
           </p>
         </div>
@@ -62,7 +62,7 @@ export const DataSourcePanel: React.FC = () => {
           className="mt-4 rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-sm font-semibold text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
           disabled={isLoading}
         >
-          Choose File…
+          Choose File...
         </button>
       </div>
 
@@ -81,7 +81,7 @@ export const DataSourcePanel: React.FC = () => {
           <input
             value={sheetUrl}
             onChange={(e) => setSheetUrl(e.target.value)}
-            placeholder="https://docs.google.com/spreadsheets/d/…"
+            placeholder="https://docs.google.com/spreadsheets/d/..."
             className="w-full min-w-0 rounded-lg border border-navy-600 bg-navy-950 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:border-brand-orange focus:outline-none"
           />
           <button
@@ -95,10 +95,10 @@ export const DataSourcePanel: React.FC = () => {
       </div>
 
       {/* Status bar */}
-      <div className="lg:col-span-3">
+      <div className="lg:col-span-3 space-y-2">
         {isLoading && (
           <div className="flex items-center gap-2 rounded-lg border border-navy-700 bg-navy-900/70 px-4 py-3 text-sm text-slate-300">
-            <Loader2 className="animate-spin text-brand-orange" size={16} /> Loading dataset…
+            <Loader2 className="animate-spin text-brand-orange" size={16} /> Loading dataset...
           </div>
         )}
         {!isLoading && error && (
@@ -123,6 +123,12 @@ export const DataSourcePanel: React.FC = () => {
             {meta.unmatchedHeaders.length > 0 && (
               <span className="text-amber-300">Unrecognized columns ignored: {meta.unmatchedHeaders.join(", ")}</span>
             )}
+          </div>
+        )}
+        {!isLoading && !error && meta?.warnings && meta.warnings.length > 0 && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+            <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-400" />
+            <div>{meta.warnings.join(" ")}</div>
           </div>
         )}
       </div>

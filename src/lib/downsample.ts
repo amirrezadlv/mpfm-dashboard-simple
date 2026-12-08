@@ -17,5 +17,12 @@ export function formatTimeLabel(d: Date): string {
 }
 
 export function formatTimeLabelFull(d: Date): string {
-  return d.toLocaleString(undefined, { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${mo}-${day} ${formatTimeLabel(d)}`;
+}
+
+/** Formats timestamp as HH:MM for <=24h spans, or MM-DD HH:MM for multi-day spans. */
+export function formatTimeLabelForSpan(d: Date, spanMinutes: number): string {
+  return spanMinutes >= 1440 ? formatTimeLabelFull(d) : formatTimeLabel(d);
 }

@@ -7,8 +7,8 @@
  *   Rs = max(0, D0 + D1*T + (E0 + E1*T) * P)
  *   Z  = F0 + F1*T + (G0 + G1*T) * P
  *
- * Venturi momentum flux consistency check:
- *   dP = (rho_mix / 2) * (Q_total / (Cq * A_throat))^2
+ * ISO 5167 Venturi momentum flux consistency check:
+ *   dP = (rho_mix / 2) * (Q_total / (Cq * A_throat))^2 * (1 - beta^4)
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -88,13 +88,14 @@ export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
   const bgModel = computeBg(t, p, aux);
 
   const liquidTotal = row.actOil + row.actWater;
-  const wlr = liquidTotal > 0 ? (row.actWater / liquidTotal) * 100 : 0;
+  const wlr = liquidTotal > 0 ? (row.actWater / liquidTotal) * 100 : row.stdWatercut;
 
   const gasFraction = Math.min(1, Math.max(0, row.actGVF / 100));
   const liquidFraction = 1 - gasFraction;
-  const wcFraction = Math.min(1, Math.max(0, row.stdWatercut / 100));
-  const waterFraction = liquidFraction * wcFraction;
-  const oilFraction = liquidFraction * (1 - wcFraction);
+  // Use in-situ Water Liquid Ratio (WLR) for in-situ phase holdups, falling back to stdWatercut
+  const inSituWlrFrac = Math.min(1, Math.max(0, wlr / 100));
+  const waterFraction = liquidFraction * inSituWlrFrac;
+  const oilFraction = liquidFraction * (1 - inSituWlrFrac);
 
   const rhoMixModel = homogeneousMixtureDensity(
     gasFraction,
@@ -106,14 +107,20 @@ export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
   );
   const rhoMixResidual = row.mixtureDensity - rhoMixModel;
 
-  const rhoLiquid = row.waterDensity && row.oilDensity ? waterFraction / liquidFraction * row.waterDensity + oilFraction / liquidFraction * row.oilDensity : aux.rhoOilStd;
-  const rhoLiquidSafe = Number.isFinite(rhoLiquid) && rhoLiquid > 0 ? rhoLiquid : (row.oilDensity || aux.rhoOilStd);
+  const rhoLiquid =
+    liquidFraction > 0 && row.waterDensity && row.oilDensity
+      ? (waterFraction / liquidFraction) * row.waterDensity + (oilFraction / liquidFraction) * row.oilDensity
+      : aux.rhoOilStd;
+  const rhoLiquidSafe = Number.isFinite(rhoLiquid) && rhoLiquid > 0 ? rhoLiquid : row.oilDensity || aux.rhoOilStd;
   const rhoGasSafe = row.gasDensity || aux.rhoGasStd;
   const denomDensity = rhoLiquidSafe - rhoGasSafe;
-  const gvfDensityImplied = denomDensity !== 0 ? Math.min(100, Math.max(0, ((rhoLiquidSafe - row.mixtureDensity) / denomDensity) * 100)) : 0;
+  const gvfDensityImplied =
+    denomDensity !== 0
+      ? Math.min(100, Math.max(0, ((rhoLiquidSafe - row.mixtureDensity) / denomDensity) * 100))
+      : 0;
   const gvfOffset = row.actGVF - gvfDensityImplied;
 
-  // Venturi momentum: total actual volumetric flow (m3/s)
+  // ISO 5167 Venturi momentum: total actual volumetric flow (m3/s)
   const qOilM3s = (row.actOil * BBL_TO_M3) / 86400;
   const qWaterM3s = (row.actWater * BBL_TO_M3) / 86400;
   const qGasM3s = (row.actGas * FT3_TO_M3) / 86400;
@@ -122,6 +129,8 @@ export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
   const throatAreaM2 = Math.PI * (aux.throatDiameterMm / 1000 / 2) ** 2;
   const pipeAreaM2 = Math.PI * (aux.pipeInternalDiameterMm / 1000 / 2) ** 2;
   const cq = aux.dischargeCoefficient > 0 ? aux.dischargeCoefficient : 0.98;
+  const beta = aux.pipeInternalDiameterMm > 0 ? aux.throatDiameterMm / aux.pipeInternalDiameterMm : 0;
+  const betaFactor = beta > 0 && beta < 1 ? 1 - beta ** 4 : 1;
 
   let ventilDpInferred: number | null = null;
   let mixtureVelocity: number | null = null;
@@ -130,16 +139,17 @@ export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
 
   if (throatAreaM2 > 0 && pipeAreaM2 > 0 && row.mixtureDensity > 0) {
     const vThroat = qTotalM3s / (cq * throatAreaM2);
-    const dpPa = (row.mixtureDensity / 2) * vThroat ** 2;
+    const dpPa = (row.mixtureDensity / 2) * vThroat ** 2 * betaFactor;
     ventilDpInferred = dpPa / 100000; // Pa -> bar
     mixtureVelocity = qTotalM3s / pipeAreaM2;
     superficialLiquidVelocity = (qOilM3s + qWaterM3s) / pipeAreaM2;
     superficialGasVelocity = qGasM3s / pipeAreaM2;
   }
 
-  // 1 scf is numerically equal to 1 ft3 at standard reference conditions, so Bg (act/std
-  // volume ratio) can be applied directly to convert standard gas rate to actual gas rate.
-  const actGasImplied = bgModel > 0 ? row.stdGas * bgModel : row.actGas;
+  // Free gas at standard conditions: subtract solution gas Rs*Qo when gasBasis is "total-std"
+  const freeStdGas =
+    aux.gasBasis === "total-std" ? Math.max(0, row.stdGas - rsModel * row.stdOil) : row.stdGas;
+  const actGasImplied = bgModel > 0 ? freeStdGas * bgModel : row.actGas;
   const gasRateResidual = row.actGas - actGasImplied;
 
   return {
