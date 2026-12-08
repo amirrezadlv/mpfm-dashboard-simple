@@ -1,7 +1,5 @@
 /**
- * Correlation matrix heatmap: Pearson correlation coefficients across
- * process & phase variables.
- *
+ * Correlation matrix heatmap: Pearson correlation coefficients across process & phase variables.
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import React, { useMemo } from "react";
@@ -36,25 +34,19 @@ export const CorrelationHeatmap: React.FC<{ data: DerivedRow[] }> = ({ data }) =
             <tr>
               <th className="w-20" />
               {VARS.map((v) => (
-                <th key={v.key} className="px-1 pb-1 text-center text-[10px] font-medium text-slate-400">
-                  {v.key}
-                </th>
+                <th key={v.key} className="px-1 pb-1 text-center text-[10px] font-medium text-[#52606d] dark:text-slate-400">{v.key}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {VARS.map((rowVar, i) => (
               <tr key={rowVar.key}>
-                <td className="pr-2 text-right text-[10px] font-medium text-slate-400 whitespace-nowrap">{rowVar.label}</td>
+                <td className="pr-2 text-right text-[10px] font-medium text-[#52606d] dark:text-slate-400 whitespace-nowrap">{rowVar.label}</td>
                 {VARS.map((colVar, j) => {
                   const v = matrix[i][j];
                   return (
                     <td key={colVar.key} className="p-0">
-                      <div
-                        title={`${rowVar.label} vs ${colVar.label}: ${round(v, 2)}`}
-                        className="flex h-9 w-full min-w-[38px] items-center justify-center rounded text-[10px] font-semibold text-white"
-                        style={{ backgroundColor: CORRELATION_SCALE(v) }}
-                      >
+                      <div title={`${rowVar.label} vs ${colVar.label}: ${round(v, 2)}`} className={`flex h-9 w-full min-w-[38px] items-center justify-center rounded-sm font-mono text-[10px] font-semibold ${Math.abs(v) > 0.45 ? "text-white" : "text-[#102a43]"}`} style={{ backgroundColor: CORRELATION_SCALE(v) }}>
                         {round(v, 2)}
                       </div>
                     </td>
@@ -65,9 +57,9 @@ export const CorrelationHeatmap: React.FC<{ data: DerivedRow[] }> = ({ data }) =
           </tbody>
         </table>
       </div>
-      <div className="mt-3 flex items-center justify-center gap-2 text-[10px] text-slate-400">
+      <div className="mt-3 flex items-center justify-center gap-2 text-[10px] text-[#52606d] dark:text-slate-400">
         <span>-1.0</span>
-        <div className="h-2 w-40 rounded-full" style={{ background: "linear-gradient(90deg, rgb(10,30,60), #ffffff10, #f5820b)" }} />
+        <div className="h-2 w-40 rounded-full" style={{ background: "linear-gradient(90deg, rgb(29,95,167), rgb(236,240,244), rgb(190,48,48))" }} />
         <span>+1.0</span>
       </div>
     </ChartCard>
