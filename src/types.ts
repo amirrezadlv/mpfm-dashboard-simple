@@ -71,7 +71,10 @@ export interface DatasetMeta {
   rowCount: number;
   unmatchedHeaders: string[];
   matchedFieldCount: number;
+  warnings?: string[];
 }
+
+export type GasBasisMode = "free-only" | "total-std";
 
 /** Black-oil PVT bilinear coefficients + fluid/lab auxiliary inputs, all user-editable */
 export interface AuxParams {
@@ -115,4 +118,7 @@ export interface AuxParams {
 
   // Wet-gas boundary threshold used in GVF chart, %
   wetGasGvfThreshold: number;
+
+  // Whether Std. Gas represents free gas only or total (free + solution Rs*Qo) gas
+  gasBasis: GasBasisMode;
 }

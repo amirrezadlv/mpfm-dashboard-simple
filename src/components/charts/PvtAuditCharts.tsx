@@ -20,7 +20,8 @@ import {
 } from "recharts";
 import type { DerivedRow } from "../../lib/pvt";
 import { CHART } from "../../lib/theme";
-import { downsample, formatTimeLabel } from "../../lib/downsample";
+import { downsample, formatTimeLabelForSpan } from "../../lib/downsample";
+import { useAppData } from "../../context/AppDataContext";
 import { histogram, round, mean, stdDev } from "../../lib/stats";
 import ChartCard from "../ChartCard";
 
@@ -38,15 +39,17 @@ const tooltipStyle = {
 const numFormatter = (v: unknown): string => (typeof v === "number" ? String(round(v, 4)) : String(v ?? ""));
 
 export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const { aux } = useAppData();
+  const spanMin = data.length > 1 ? data[data.length - 1].row.minutesFromStart : 0;
   const chartData = useMemo(
     () =>
       downsample(data).map((d) => ({
-        t: formatTimeLabel(d.row.timestamp),
+        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
         bg: d.bgModel,
         rs: d.rsModel,
         gorMeasured: d.row.gor,
       })),
-    [data]
+    [data, spanMin]
   );
   return (
     <ChartCard title="Gas Expansion Factor (Bg) & Solution Gas (Rs)" subtitle="Model outputs from the Black-Oil PVT engine vs measured GOR">
@@ -58,6 +61,15 @@ export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data 
           <YAxis yAxisId="rs" orientation="right" stroke={CHART.water} fontSize={11} label={{ value: "Rs / GOR (scf/bbl)", angle: 90, fill: CHART.water, fontSize: 11, position: "insideRight" }} />
           <Tooltip contentStyle={tooltipStyle} formatter={numFormatter} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "10px" }} />
+          {aux.labGorScfBbl > 0 && (
+            <ReferenceLine
+              yAxisId="rs"
+              y={aux.labGorScfBbl}
+              stroke={CHART.oil}
+              strokeDasharray="5 3"
+              label={{ value: `Lab GOR (${aux.labGorScfBbl})`, fill: CHART.oil, fontSize: 10, position: "insideTopRight" }}
+            />
+          )}
           <Line 
             yAxisId="bg" 
             type="monotone" 
@@ -98,13 +110,14 @@ export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data 
 };
 
 export const GasResidualChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const spanMin = data.length > 1 ? data[data.length - 1].row.minutesFromStart : 0;
   const chartData = useMemo(
     () =>
       downsample(data).map((d) => ({
-        t: formatTimeLabel(d.row.timestamp),
+        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
         residual: d.gasRateResidual,
       })),
-    [data]
+    [data, spanMin]
   );
   return (
     <ChartCard title="Gas Actual-Rate Residuals" subtitle="Act. Gas Flowrate (measured) − Std. Gas Flowrate × Bg (implied by PVT model)">

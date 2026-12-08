@@ -17,7 +17,7 @@ import {
 } from "recharts";
 import type { DerivedRow } from "../../lib/pvt";
 import { CHART } from "../../lib/theme";
-import { downsample, formatTimeLabel } from "../../lib/downsample";
+import { downsample, formatTimeLabelForSpan } from "../../lib/downsample";
 import { useAppData } from "../../context/AppDataContext";
 import ChartCard from "../ChartCard";
 
@@ -33,15 +33,16 @@ const tooltipStyle = {
 };
 
 export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const spanMin = data.length > 1 ? data[data.length - 1].row.minutesFromStart : 0;
   const chartData = useMemo(
     () =>
       downsample(data).map((d) => ({
-        t: formatTimeLabel(d.row.timestamp),
+        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
         oil: d.row.stdOil,
         water: d.row.stdWater,
         gas: d.row.stdGas,
       })),
-    [data]
+    [data, spanMin]
   );
   return (
     <ChartCard
@@ -77,14 +78,15 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
 
 export const GvfWatercutChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
   const { aux } = useAppData();
+  const spanMin = data.length > 1 ? data[data.length - 1].row.minutesFromStart : 0;
   const chartData = useMemo(
     () =>
       downsample(data).map((d) => ({
-        t: formatTimeLabel(d.row.timestamp),
+        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
         gvf: d.row.actGVF,
         wc: d.row.stdWatercut,
       })),
-    [data]
+    [data, spanMin]
   );
   return (
     <ChartCard title="Actual GVF vs Standard Watercut" subtitle="Dual-axis comparison with wet-gas boundary threshold">

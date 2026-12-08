@@ -20,7 +20,7 @@ import {
 } from "recharts";
 import type { DerivedRow } from "../../lib/pvt";
 import { CHART } from "../../lib/theme";
-import { downsample, formatTimeLabel } from "../../lib/downsample";
+import { downsample, formatTimeLabelForSpan } from "../../lib/downsample";
 import { quartileEdges, mean, round } from "../../lib/stats";
 import ChartCard from "../ChartCard";
 
@@ -39,14 +39,15 @@ const numFormatter = (v: unknown): string => (typeof v === "number" ? String(rou
 const numFormatter3 = (v: unknown): string => (typeof v === "number" ? String(round(v, 3)) : String(v ?? ""));
 
 export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const spanMin = data.length > 1 ? data[data.length - 1].row.minutesFromStart : 0;
   const chartData = useMemo(
     () =>
       downsample(data).map((d) => ({
-        t: formatTimeLabel(d.row.timestamp),
+        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
         actual: d.row.actOil,
         standard: d.row.stdOil,
       })),
-    [data]
+    [data, spanMin]
   );
   return (
     <ChartCard title="Actual vs Standard Oil Rate" subtitle="Reflects PVT shrinkage factor (Bo) between in-situ and standard volumes">
@@ -124,17 +125,18 @@ export const PressureQuartileChart: React.FC<{ data: DerivedRow[] }> = ({ data }
 };
 
 export const VenturiMomentumChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const spanMin = data.length > 1 ? data[data.length - 1].row.minutesFromStart : 0;
   const chartData = useMemo(
     () =>
       downsample(data).map((d) => ({
-        t: formatTimeLabel(d.row.timestamp),
+        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
         dpInferred: d.ventilDpInferred !== null ? d.ventilDpInferred * 1000 : null, // bar -> mbar
         dpMeasured: d.row.differentialPressure,
         vMix: d.mixtureVelocity,
         vSl: d.superficialLiquidVelocity,
         vSg: d.superficialGasVelocity,
       })),
-    [data]
+    [data, spanMin]
   );
   return (
     <ChartCard
@@ -159,6 +161,17 @@ export const VenturiMomentumChart: React.FC<{ data: DerivedRow[] }> = ({ data })
             legendType="circle"
             dot={{ r: 3, fill: CHART.accent, strokeWidth: 0 }}
             activeDot={{ r: 5, fill: CHART.accent, stroke: "#fff", strokeWidth: 1.5 }}
+          />
+          <Line
+            yAxisId="dp"
+            type="monotone"
+            dataKey="dpMeasured"
+            name="Measured dP (mbar)"
+            stroke={CHART.purple}
+            strokeWidth={0}
+            legendType="circle"
+            dot={{ r: 2.5, fill: CHART.purple, strokeWidth: 0 }}
+            activeDot={{ r: 4.5, fill: CHART.purple, stroke: "#fff", strokeWidth: 1.5 }}
           />
           <Line 
             yAxisId="v" 

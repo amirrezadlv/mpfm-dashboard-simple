@@ -84,34 +84,39 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, []);
 
-  // Background auto-refresh for Google Sheets
+  // Background auto-refresh for Google Sheets with AbortController stale-closure protection
   useEffect(() => {
     if (meta?.source !== "google-sheet" || !meta?.label) return;
 
     const url = meta.label;
     const intervalMs = 30000;
+    let cancelled = false;
+    let activeController: AbortController | null = null;
 
     const intervalId = setInterval(async () => {
-      if (isPollingRef.current) return;
+      if (isPollingRef.current || cancelled) return;
 
+      activeController = new AbortController();
       try {
         isPollingRef.current = true;
-        
-        // Fetch completely in the background without modifying the isLoading state
-        const result = await loadGoogleSheet(url);
-        
-        // Overwrite state silently; Recharts will smoothly transition data points
+        const result = await loadGoogleSheet(url, activeController.signal);
+        if (cancelled) return;
         setRows(result.rows);
         setMeta(result.meta);
       } catch (e) {
-        // Log errors to console without interrupting the UI or throwing user-facing modals
+        if (e instanceof DOMException && e.name === "AbortError") return;
         console.warn("Background data refresh failed:", e);
       } finally {
         isPollingRef.current = false;
+        activeController = null;
       }
     }, intervalMs);
 
-    return () => clearInterval(intervalId);
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+      activeController?.abort();
+    };
   }, [meta?.source, meta?.label]);
 
   const derived = useMemo(() => rows.map((r) => computeDerivedRow(r, aux)), [rows, aux]);

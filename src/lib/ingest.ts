@@ -8,7 +8,7 @@
 import * as XLSX from "xlsx";
 import Papa from "papaparse";
 import { SAMPLE_HEADERS, SAMPLE_RAW_TEXT } from "../data/sampleRaw";
-import { classifyAndBuild, type RawTable } from "./classify";
+import { classifyAndBuild, type RawCell, type RawTable } from "./classify";
 import type { DatasetMeta, MpfmRow } from "../types";
 
 export interface IngestResult {
@@ -19,12 +19,9 @@ export interface IngestResult {
 function buildTableFromAoA(aoa: unknown[][]): RawTable {
   if (aoa.length === 0) return { headers: [], rows: [] };
   const headers = aoa[0].map((h) => String(h ?? "").trim());
-  const rows = aoa.slice(1).filter((r) => r.some((c) => c !== null && c !== undefined && c !== "")) as (
-    | string
-    | number
-    | null
-    | undefined
-  )[][];
+  const rows = aoa
+    .slice(1)
+    .filter((r) => r.some((c) => c !== null && c !== undefined && c !== "")) as RawCell[][];
   return { headers, rows };
 }
 
@@ -37,7 +34,7 @@ export function loadSampleDataset(): IngestResult {
     return [dateTime, ...rest];
   });
   const table: RawTable = { headers: SAMPLE_HEADERS, rows };
-  const { data, unmatchedHeaders, matchedFieldCount } = classifyAndBuild(table);
+  const { data, unmatchedHeaders, matchedFieldCount, warnings } = classifyAndBuild(table);
   return {
     rows: data,
     meta: {
@@ -47,6 +44,7 @@ export function loadSampleDataset(): IngestResult {
       rowCount: data.length,
       unmatchedHeaders,
       matchedFieldCount,
+      warnings,
     },
   };
 }
@@ -61,7 +59,7 @@ export async function loadExcelFile(file: File): Promise<IngestResult> {
   if (table.headers.length === 0) {
     throw new Error("The uploaded workbook appears to be empty.");
   }
-  const { data, unmatchedHeaders, matchedFieldCount } = classifyAndBuild(table);
+  const { data, unmatchedHeaders, matchedFieldCount, warnings } = classifyAndBuild(table);
   if (data.length === 0) {
     throw new Error("No usable data rows were found in the uploaded workbook.");
   }
@@ -74,6 +72,7 @@ export async function loadExcelFile(file: File): Promise<IngestResult> {
       rowCount: data.length,
       unmatchedHeaders,
       matchedFieldCount,
+      warnings,
     },
   };
 }
@@ -91,16 +90,19 @@ export function toGoogleSheetCsvUrl(url: string): string {
   return `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}`;
 }
 
-export async function loadGoogleSheet(url: string): Promise<IngestResult> {
+export async function loadGoogleSheet(url: string, signal?: AbortSignal): Promise<IngestResult> {
   const csvUrl = toGoogleSheetCsvUrl(url);
   let text: string;
   try {
-    const res = await fetch(csvUrl, { credentials: "omit" });
+    const res = await fetch(csvUrl, { credentials: "omit", signal });
     if (!res.ok) {
       throw new Error(`Google Sheets responded with HTTP ${res.status}. Ensure sharing is set to "Anyone with the link".`);
     }
     text = await res.text();
   } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
     throw new Error(
       `Unable to fetch the Google Sheet. Make sure it is published/shared as "Anyone with the link can view". (${
         err instanceof Error ? err.message : String(err)
@@ -113,7 +115,7 @@ export async function loadGoogleSheet(url: string): Promise<IngestResult> {
   if (table.headers.length === 0) {
     throw new Error("The Google Sheet appears to be empty.");
   }
-  const { data, unmatchedHeaders, matchedFieldCount } = classifyAndBuild(table);
+  const { data, unmatchedHeaders, matchedFieldCount, warnings } = classifyAndBuild(table);
   if (data.length === 0) {
     throw new Error("No usable numeric data rows were found in the Google Sheet.");
   }
@@ -126,6 +128,7 @@ export async function loadGoogleSheet(url: string): Promise<IngestResult> {
       rowCount: data.length,
       unmatchedHeaders,
       matchedFieldCount,
+      warnings,
     },
   };
 }
