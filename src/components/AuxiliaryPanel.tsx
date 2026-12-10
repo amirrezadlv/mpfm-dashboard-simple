@@ -1,10 +1,14 @@
 /**
- * Auxiliary Input & Deciphering Panel — Precision Gray Engineering Workbench.
+ * Auxiliary Input & Deciphering Panel — Precision Gray Engineering Workbench (v4.4).
+ * Includes one-click Roxar 2600 Venturi geometry presets and clear External Reference vs.
+ * Internal Config Audit guidance so engineers avoid circular self-QC.
+ *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import React, { useEffect, useState } from "react";
-import { RotateCcw, FlaskConical, Droplets, Gauge, Beaker } from "lucide-react";
+import { RotateCcw, FlaskConical, Droplets, Gauge, Beaker, Info } from "lucide-react";
 import { useAppData } from "../context/AppDataContext";
+import { VENTURI_PRESETS } from "../data/defaultsAux";
 import type { AuxParams, GasBasisMode } from "../types";
 
 interface FieldDef { key: keyof AuxParams; label: string; step?: number; }
@@ -39,14 +43,17 @@ const NumberField: React.FC<{ def: FieldDef; value: number | string; onCommit: (
   );
 };
 
-const Section: React.FC<{ icon: React.ReactNode; title: string; description: string; children: React.ReactNode }> = ({ icon, title, description, children }) => (
+const Section: React.FC<{ icon: React.ReactNode; title: string; description: string; extra?: React.ReactNode; children: React.ReactNode }> = ({ icon, title, description, extra, children }) => (
   <div className="rounded-sm border border-[#cbd2d9] bg-white dark:border-slate-700 dark:bg-[#222933]">
-    <div className="flex items-center gap-2 border-b border-[#e4e7ec] bg-[#f4f6f9] px-3.5 py-2 dark:border-slate-700 dark:bg-[#1c222b]">
-      <span className="text-[#334e68] dark:text-slate-300">{icon}</span>
-      <div>
-        <h3 className="text-xs font-bold uppercase tracking-wide text-[#102a43] dark:text-slate-100">{title}</h3>
-        <p className="text-[11px] text-[#52606d] dark:text-slate-400">{description}</p>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e4e7ec] bg-[#f4f6f9] px-3.5 py-2 dark:border-slate-700 dark:bg-[#1c222b]">
+      <div className="flex items-center gap-2">
+        <span className="text-[#334e68] dark:text-slate-300">{icon}</span>
+        <div>
+          <h3 className="text-xs font-bold uppercase tracking-wide text-[#102a43] dark:text-slate-100">{title}</h3>
+          <p className="text-[11px] text-[#52606d] dark:text-slate-400">{description}</p>
+        </div>
       </div>
+      {extra}
     </div>
     <div className="grid grid-cols-2 gap-3 p-3.5 sm:grid-cols-4">{children}</div>
   </div>
@@ -60,15 +67,34 @@ export const AuxiliaryPanel: React.FC = () => {
     onCommit: (v: string) => setAux((prev) => ({ ...prev, [key]: key === "labSampleDate" ? v : Number.isFinite(Number(v)) ? Number(v) : prev[key] })),
   });
 
+  const applyVenturiPreset = (presetId: string) => {
+    const preset = VENTURI_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setAux((prev) => ({
+      ...prev,
+      pipeInternalDiameterMm: preset.pipeInternalDiameterMm,
+      throatDiameterMm: preset.throatDiameterMm,
+      dischargeCoefficient: preset.dischargeCoefficient,
+    }));
+  };
+
   return (
     <div className="space-y-3.5">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-sm font-bold uppercase tracking-wide text-[#102a43] dark:text-slate-100">Auxiliary Input &amp; Deciphering Parameters</h2>
-          <p className="text-xs text-[#52606d] dark:text-slate-400">Configure Black-Oil PVT correlations, fluid densities, ISO 5167 Venturi geometry, and lab benchmarks.</p>
+          <h2 className="text-sm font-bold uppercase tracking-wide text-[#102a43] dark:text-slate-100">Auxiliary Input &amp; Independent Reference Parameters</h2>
+          <p className="text-xs text-[#52606d] dark:text-slate-400">Configure independent Black-Oil/EOS benchmarks, fluid densities, ISO 5167 Venturi geometry, and lab references.</p>
         </div>
         <button onClick={resetAux} className="flex items-center gap-1.5 rounded-sm border border-[#cbd2d9] bg-white px-2.5 py-1 text-xs font-medium text-[#334e68] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-200"><RotateCcw size={12} /> Reset Defaults</button>
       </div>
+
+      <div className="flex items-start gap-2.5 rounded-sm border border-[#bfdbfe] bg-[#eff6ff] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#1e3a8a] dark:border-blue-800/70 dark:bg-blue-950/30 dark:text-blue-200">
+        <Info size={15} className="mt-0.5 shrink-0 text-[#1d4ed8] dark:text-blue-400" />
+        <div>
+          <span className="font-bold">Avoid Circular Self-QC:</span> If you paste the exact same 14 Black-Oil coefficients already loaded inside the Roxar 2600 flow computer, <em>Bo Residual</em> and <em>Gas Residual</em> only verify <strong>Config Parity</strong> (not true well PVT accuracy). To perform a genuine <strong>External PVT Audit</strong>, enter coefficients fitted from an independent Lab/EOS model (e.g., NeqSim) and enter actual Wellhead Lab GOR, Bo, and BS&amp;W below.
+        </div>
+      </div>
+
       <Section icon={<FlaskConical size={14} />} title="Shrinkage Factor — Bo(T, P)" description="Bo = A0 + A1·T + (B0 + B1·T)·P">
         <NumberField {...bind("boA0")} def={{ key: "boA0", label: "A0" }} />
         <NumberField {...bind("boA1")} def={{ key: "boA1", label: "A1 (per °C)" }} />
@@ -87,7 +113,7 @@ export const AuxiliaryPanel: React.FC = () => {
         <NumberField {...bind("zG0")} def={{ key: "zG0", label: "G0 (per bar)" }} />
         <NumberField {...bind("zG1")} def={{ key: "zG1", label: "G1 (per °C·bar)" }} />
       </Section>
-      <Section icon={<Droplets size={14} />} title="Standard Fluid Densities &amp; Reference Conditions" description="Used for homogeneous mixture density modelling and Bg conversion">
+      <Section icon={<Droplets size={14} />} title="Standard Fluid Densities &amp; Reference Conditions" description="Used for API 20.3 mass-balance fallback and Bg conversion">
         <NumberField {...bind("rhoOilStd")} def={{ key: "rhoOilStd", label: "Oil density (kg/m³)" }} />
         <NumberField {...bind("rhoWaterStd")} def={{ key: "rhoWaterStd", label: "Water density (kg/m³)" }} />
         <NumberField {...bind("rhoGasStd")} def={{ key: "rhoGasStd", label: "Gas density (kg/m³)" }} />
@@ -95,19 +121,46 @@ export const AuxiliaryPanel: React.FC = () => {
         <NumberField {...bind("pSc")} def={{ key: "pSc", label: "Standard pressure (bar a)" }} />
         <NumberField {...bind("tSc")} def={{ key: "tSc", label: "Standard temperature (°C)" }} />
         <label className="block col-span-2">
-          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-[#52606d] dark:text-slate-400">Std. Gas Basis (PVT Audit)</span>
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-[#52606d] dark:text-slate-400">Std. Gas Basis (Roxar Default: Total Std. Gas)</span>
           <select value={aux.gasBasis} onChange={(e) => setAux((prev) => ({ ...prev, gasBasis: e.target.value as GasBasisMode }))} className="w-full rounded-sm border border-[#cbd2d9] bg-[#f8fafc] px-2.5 py-1.5 text-xs text-[#102a43] focus:border-[#1d5fa7] focus:outline-none dark:border-slate-600 dark:bg-[#1a2028] dark:text-slate-100">
+            <option value="total-std">Total Std. Gas — Roxar Default (Q_act = max(0, Q_std − Rs·Qo) · Bg)</option>
             <option value="free-only">Free Gas Only (Q_act = Q_std · Bg)</option>
-            <option value="total-std">Total Std. Gas (Q_act = max(0, Q_std − Rs·Qo) · Bg)</option>
           </select>
         </label>
       </Section>
-      <Section icon={<Gauge size={14} />} title="Venturi &amp; Pipe Geometry" description="ISO 5167: Δp = (ρ_mix / 2) · (Q_total / (Cq · A_throat))² · (1 − β⁴)">
+      <Section
+        icon={<Gauge size={14} />}
+        title="Venturi &amp; Pipe Geometry"
+        description="ISO 5167: Δp = (ρ_mix / 2) · (Q_total / (Cq · A_throat))² · (1 − β⁴)"
+        extra={
+          <div className="flex flex-wrap items-center gap-1.5">
+            {VENTURI_PRESETS.map((p) => {
+              const active =
+                Math.abs(aux.pipeInternalDiameterMm - p.pipeInternalDiameterMm) < 0.1 &&
+                Math.abs(aux.throatDiameterMm - p.throatDiameterMm) < 0.1;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyVenturiPreset(p.id)}
+                  className={`rounded-sm border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                    active
+                      ? "border-[#1d5fa7] bg-[#eff6ff] text-[#1d5fa7] dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-300"
+                      : "border-[#cbd2d9] bg-white text-[#52606d] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-300"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+        }
+      >
         <NumberField {...bind("pipeInternalDiameterMm")} def={{ key: "pipeInternalDiameterMm", label: "Pipe ID (mm)" }} />
         <NumberField {...bind("throatDiameterMm")} def={{ key: "throatDiameterMm", label: "Throat diameter (mm)" }} />
         <NumberField {...bind("dischargeCoefficient")} def={{ key: "dischargeCoefficient", label: "Discharge coeff. Cq" }} />
       </Section>
-      <Section icon={<Beaker size={14} />} title="Laboratory Test Data (Calibration Reference)" description="Reference values from PVT / fluid lab reports (plotted as benchmarks on PVT audit charts)">
+      <Section icon={<Beaker size={14} />} title="Laboratory Test Data (External Ground-Truth Anchor)" description="Independent reference values from PVT / wellhead lab or separator tests">
         <NumberField {...bind("labApiGravity")} def={{ key: "labApiGravity", label: "API gravity (°API)" }} />
         <NumberField {...bind("labWaterSalinityPpm")} def={{ key: "labWaterSalinityPpm", label: "Water salinity (ppm)" }} />
         <NumberField {...bind("labBswPercent")} def={{ key: "labBswPercent", label: "Lab BS&W (%)" }} />

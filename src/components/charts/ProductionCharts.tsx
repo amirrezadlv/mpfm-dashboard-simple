@@ -214,7 +214,7 @@ export const VenturiMomentumChart: React.FC<{ data: DerivedRow[] }> = ({ data })
   return (
     <ChartCard
       title="Venturi Differential Pressure & Momentum"
-      subtitle="Point-by-point inferred Venturi ΔP (homogeneous model) with mixture & superficial velocities"
+      subtitle="[SENSOR PHYSICS] Measured vs ISO 5167 homogeneous ΔP — verifies Venturi geometry, impulse lines & two-phase slip"
     >
       <ResponsiveContainer width="100%" height={310}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>

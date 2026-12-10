@@ -1,7 +1,7 @@
 /**
- * Fluid-property charts: Impedance response vs WLR (point-by-point), Gamma
- * densitometer closure scatter, and Reported vs Density-implied GVF offset
- * (point-by-point), with clean non-clipping axes and horizontal unit headers.
+ * Fluid-property charts (v4.4): Impedance response vs WLR (with unified 45-65%
+ * emulsion phase-inversion ReferenceArea), Gamma densitometer slip/closure scatter,
+ * and Reported vs Density-implied GVF offset (explicitly labeled as sensor slip diagnostics).
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -18,6 +18,7 @@ import {
   ScatterChart,
   Scatter,
   ReferenceLine,
+  ReferenceArea,
 } from "recharts";
 import type { DerivedRow } from "../../lib/pvt";
 import { CHART, TOOLTIP_STYLE } from "../../lib/theme";
@@ -43,7 +44,7 @@ export const ImpedanceWlrChart: React.FC<{ data: DerivedRow[] }> = ({ data }) =>
     return (
       <ChartCard
         title="Impedance Response vs Water Liquid Ratio"
-        subtitle="Permittivity & conductivity channels not present in the loaded dataset"
+        subtitle="[SENSOR PHYSICS] Permittivity & conductivity channels not present in the loaded dataset"
       >
         <div className="flex h-[305px] items-center justify-center text-xs text-[#52606d] dark:text-slate-400">
           No permittivity or conductivity columns detected in this dataset.
@@ -54,7 +55,7 @@ export const ImpedanceWlrChart: React.FC<{ data: DerivedRow[] }> = ({ data }) =>
   return (
     <ChartCard
       title="Impedance Response vs Water Liquid Ratio"
-      subtitle="Point-by-point permittivity (insulator) & conductivity (conductor) — watch for phase-inversion discontinuity"
+      subtitle="[SENSOR PHYSICS] Point-by-point permittivity & conductivity — shaded band marks 45–65% emulsion phase-inversion zone"
     >
       <ResponsiveContainer width="100%" height={305}>
         <ComposedChart data={chartData} margin={{ top: 26, right: 16, left: 10, bottom: 24 }}>
@@ -87,7 +88,15 @@ export const ImpedanceWlrChart: React.FC<{ data: DerivedRow[] }> = ({ data }) =>
           />
           <Tooltip contentStyle={TOOLTIP_STYLE} formatter={numFormatter} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "14px" }} />
-          <ReferenceLine x={40} stroke={CHART.danger} strokeDasharray="6 3" label={{ value: "Phase inversion", fill: CHART.danger, fontSize: 11, position: "insideTopRight" }} />
+          <ReferenceArea
+            yAxisId="perm"
+            x1={45}
+            x2={65}
+            fill={CHART.danger}
+            fillOpacity={0.1}
+            ifOverflow="extendDomain"
+            label={{ value: "Inversion (45–65%)", fill: CHART.danger, fontSize: 10.5, position: "insideTop" }}
+          />
           <Line
             yAxisId="perm"
             type="monotone"
@@ -137,8 +146,8 @@ export const DensitometerScatter: React.FC<{ data: DerivedRow[] }> = ({ data }) 
 
   return (
     <ChartCard
-      title="Gamma Densitometer Closure"
-      subtitle="Measured mixture density vs homogeneous model ρmix = α·ρgas + β·ρwater + γ·ρoil (kg/m³)"
+      title="Gamma Densitometer Closure (Slip & Gamma Check)"
+      subtitle="[SENSOR PHYSICS] Measured ρmix vs no-slip model — diagnoses gas-liquid slip or gamma drift (uses meter phase densities)"
     >
       <ResponsiveContainer width="100%" height={315}>
         <ScatterChart margin={{ top: 28, right: 20, left: 12, bottom: 28 }}>
@@ -153,7 +162,7 @@ export const DensitometerScatter: React.FC<{ data: DerivedRow[] }> = ({ data }) 
             tickFormatter={densityTickFmt}
             name="Model ρmix (kg/m³)"
             label={{
-              value: "Homogeneous model ρmix (kg/m³)",
+              value: "Homogeneous no-slip ρmix (kg/m³)",
               fill: CHART.axis,
               fontSize: 11.5,
               fontWeight: 600,
@@ -207,8 +216,8 @@ export const GvfOffsetChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
   );
   return (
     <ChartCard
-      title="Reported GVF vs Density-Implied GVF"
-      subtitle="Point-by-point cross-check — offsets highlight potential liquid-density misallocation"
+      title="Reported GVF vs No-Slip Gamma-Implied GVF"
+      subtitle="[SENSOR PHYSICS] Offset isolates gas-liquid velocity slip or gamma drift (not an independent PVT density check)"
     >
       <ResponsiveContainer width="100%" height={305}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>
@@ -252,7 +261,7 @@ export const GvfOffsetChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
             type="monotone"
             yAxisId="gvf"
             dataKey="implied"
-            name="Density-Implied GVF (%)"
+            name="No-Slip Gamma GVF (%)"
             stroke={CHART.water}
             strokeWidth={0}
             legendType="circle"
@@ -264,7 +273,7 @@ export const GvfOffsetChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
             type="monotone"
             yAxisId="offset"
             dataKey="offset"
-            name="Offset (Reported − Implied)"
+            name="Slip / Calibration Offset (%)"
             stroke={CHART.danger}
             strokeWidth={0}
             legendType="circle"

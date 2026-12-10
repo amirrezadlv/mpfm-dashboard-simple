@@ -10,6 +10,9 @@
  * ISO 5167 Venturi momentum flux consistency check:
  *   dP = (rho_mix / 2) * (Q_total / (Cq * A_throat))^2 * (1 - beta^4)
  *
+ * API MPMS Ch. 20.3 Mass-Balance Closure:
+ *   massBalanceErrorPct = ((m_act - m_std) / m_std) * 100
+ *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 
@@ -45,7 +48,7 @@ export function homogeneousMixtureDensity(
   oilFraction: number, // gamma
   rhoGas: number,
   rhoWater: number,
-  rhoOil: number
+  rhoOil: number,
 ): number {
   return gasFraction * rhoGas + waterFraction * rhoWater + oilFraction * rhoOil;
 }
@@ -72,6 +75,14 @@ export interface DerivedRow {
   superficialGasVelocity: number | null; // m/s
   actGasImplied: number; // ft3/d implied from std gas via Bg
   gasRateResidual: number; // measured act gas - implied act gas
+  /** API MPMS Ch. 20.3 total standard mass rate (same unit basis as totalActMass) */
+  totalStdMass: number;
+  /** API MPMS Ch. 20.3 total actual (line-condition) mass rate */
+  totalActMass: number;
+  /** API MPMS Ch. 20.3 mass-balance closure error: ((act - std) / std) * 100 (%) */
+  massBalanceErrorPct: number;
+  /** Physical violation flag: true when reported GOR > 0 is below model solution gas Rs */
+  gorBelowRsFlag: boolean;
 }
 
 const BBL_TO_M3 = 0.158987294928;
@@ -159,6 +170,37 @@ export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
   const actGasImplied = bgModel > 0 ? freeStdGas * bgModel : row.actGas;
   const gasRateResidual = row.actGas - actGasImplied;
 
+  // API MPMS Ch. 20.3 Mass-Balance Closure (Actual line mass vs Standard mass)
+  const hasDirectMass =
+    row.stdOilMass !== null &&
+    row.actOilMass !== null &&
+    Number.isFinite(row.stdOilMass) &&
+    Number.isFinite(row.actOilMass);
+
+  let totalStdMass: number;
+  let totalActMass: number;
+  if (hasDirectMass) {
+    totalStdMass =
+      (row.stdOilMass ?? 0) + (row.stdWaterMass ?? 0) + (row.stdGasMass ?? 0);
+    totalActMass =
+      (row.actOilMass ?? 0) + (row.actWaterMass ?? 0) + (row.actGasMass ?? 0);
+  } else {
+    // Fallback to volumetric rates (m3/d) * phase densities (kg/m3) -> kg/d
+    totalStdMass =
+      row.stdOil * BBL_TO_M3 * aux.rhoOilStd +
+      row.stdWater * BBL_TO_M3 * aux.rhoWaterStd +
+      row.stdGas * FT3_TO_M3 * aux.rhoGasStd;
+    totalActMass =
+      row.actOil * BBL_TO_M3 * rhoOilSafe +
+      row.actWater * BBL_TO_M3 * rhoWaterSafe +
+      row.actGas * FT3_TO_M3 * rhoGasSafe;
+  }
+  const massBalanceErrorPct =
+    totalStdMass > 1e-6 ? ((totalActMass - totalStdMass) / totalStdMass) * 100 : 0;
+
+  // Physical violation: total producing GOR cannot be lower than dissolved gas Rs at line P, T
+  const gorBelowRsFlag = row.gor > 0 && rsModel > 0 && row.gor < rsModel;
+
   return {
     row,
     boModel,
@@ -181,5 +223,9 @@ export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
     superficialGasVelocity,
     actGasImplied,
     gasRateResidual,
+    totalStdMass,
+    totalActMass,
+    massBalanceErrorPct,
+    gorBelowRsFlag,
   };
 }

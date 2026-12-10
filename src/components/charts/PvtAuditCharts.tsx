@@ -1,7 +1,7 @@
 /**
- * PVT audit charts: Gas Expansion Factor (Bg), Solution Gas (Rs), Gas Actual-Rate
- * Residuals (point-by-point), and Bo Residual Distribution. All charts respect
- * the active unit system (Field / Mixed / SI).
+ * PVT audit charts (v4.4): Gas Expansion Factor (Bg) & Solution Gas (Rs) vs External Lab GOR,
+ * Gas Actual-Rate Residuals, API MPMS Ch. 20.3 Act-vs-Std Mass-Balance Closure, and Bo Residual
+ * Distribution with External Lab Bo deviation callout.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -18,6 +18,7 @@ import {
   Tooltip,
   Legend,
   ReferenceLine,
+  ReferenceArea,
 } from "recharts";
 import type { DerivedRow } from "../../lib/pvt";
 import { CHART, TOOLTIP_STYLE } from "../../lib/theme";
@@ -36,6 +37,7 @@ export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data 
   const gorFactor = isSi ? SCF_BBL_TO_SM3_SM3 : 1;
   const gorUnit = isSi ? "Sm³/Sm³" : "scf/bbl";
   const labGorDisp = round(aux.labGorScfBbl * gorFactor, 2);
+  const gorViolationCount = useMemo(() => data.filter((d) => d.gorBelowRsFlag).length, [data]);
 
   const spanMin =
     data.length > 1
@@ -54,7 +56,7 @@ export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data 
   return (
     <ChartCard
       title="Gas Expansion Factor (Bg) & Solution Gas (Rs)"
-      subtitle="Point-by-point Black-Oil PVT engine outputs vs measured GOR"
+      subtitle={`[EXTERNAL LAB + PVT] Aux Black-Oil vs Measured GOR${gorViolationCount > 0 ? ` · ⚠ ${gorViolationCount} pts with GOR < Rs` : ""}`}
     >
       <ResponsiveContainer width="100%" height={295}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 18, left: 12, bottom: 4 }}>
@@ -132,10 +134,11 @@ export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data 
 };
 
 export const GasResidualChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem } = useAppData();
+  const { aux, unitSystem } = useAppData();
   const isSi = unitSystem === "si";
   const gasFactor = isSi ? FT3_TO_M3 : 1;
   const gasUnit = isSi ? "m³/d" : "ft³/d";
+  const basisLabel = aux.gasBasis === "total-std" ? "(Std Gas − Rs·Qo)·Bg" : "Std Gas·Bg";
 
   const spanMin =
     data.length > 1
@@ -152,7 +155,7 @@ export const GasResidualChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
   return (
     <ChartCard
       title="Gas Actual-Rate Residuals"
-      subtitle="Point-by-point Act. Gas Flowrate (measured) − Std. Gas Flowrate × Bg (implied by PVT model)"
+      subtitle={`[CONFIG PARITY / EOS CHECK] Act. Gas − ${basisLabel} (requires independent Aux PVT to detect well PVT error)`}
     >
       <ResponsiveContainer width="100%" height={295}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 12, bottom: 4 }}>
@@ -185,17 +188,76 @@ export const GasResidualChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
   );
 };
 
+export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const spanMin =
+    data.length > 1
+      ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
+      : 0;
+  const meanErr = useMemo(
+    () => round(mean(data.map((d) => d.massBalanceErrorPct)), 2),
+    [data]
+  );
+  const chartData = useMemo(
+    () =>
+      downsample(data, 300).map((d) => ({
+        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
+        errPct: round(d.massBalanceErrorPct, 2),
+      })),
+    [data, spanMin]
+  );
+  return (
+    <ChartCard
+      title="API MPMS 20.3 Mass-Balance Closure"
+      subtitle={`[API 20.3 PVT CHECK] (Actual Mass − Standard Mass) / Standard Mass (%) · mean = ${meanErr >= 0 ? "+" : ""}${meanErr}% (±5% tolerance)`}
+    >
+      <ResponsiveContainer width="100%" height={295}>
+        <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 18, left: 12, bottom: 4 }}>
+          <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
+          <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+          <YAxis
+            stroke={CHART.axis}
+            fontSize={11.5}
+            tickMargin={5}
+            width={62}
+            domain={[(min: number) => Math.min(-6, Math.floor(min - 1)), (max: number) => Math.max(6, Math.ceil(max + 1))]}
+            label={<AxisUnitHeader text="Error (%)" color={CHART.axis} align="left" />}
+          />
+          <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: unknown) => `${numFormatter(v)}%`} />
+          <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
+          <ReferenceArea y1={-3} y2={3} fill={CHART.oil} fillOpacity={0.08} ifOverflow="extendDomain" />
+          <ReferenceLine y={5} stroke={CHART.danger} strokeDasharray="5 3" label={{ value: "+5% limit", fill: CHART.danger, fontSize: 10.5, position: "insideTopRight" }} />
+          <ReferenceLine y={-5} stroke={CHART.danger} strokeDasharray="5 3" label={{ value: "−5% limit", fill: CHART.danger, fontSize: 10.5, position: "insideBottomRight" }} />
+          <ReferenceLine y={0} stroke={CHART.axis} strokeWidth={1.2} />
+          <Line
+            type="monotone"
+            dataKey="errPct"
+            name="Act vs Std Mass Error (%)"
+            stroke={CHART.water}
+            strokeWidth={0}
+            legendType="circle"
+            dot={{ r: 3.2, fill: CHART.water, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: CHART.water, stroke: "#fff", strokeWidth: 1.5 }}
+            isAnimationActive={false}
+          />
+        </ComposedChart>
+      </ResponsiveContainer>
+    </ChartCard>
+  );
+};
+
 export const BoResidualHistogram: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
   const { aux } = useAppData();
   const residuals = useMemo(() => data.map((d) => d.boResidual).filter((v) => Number.isFinite(v)), [data]);
   const avgBoMeasured = round(mean(data.map((d) => d.boMeasured)), 4);
+  const labBoDevPct =
+    aux.labBoRb > 0 ? round(((avgBoMeasured - aux.labBoRb) / aux.labBoRb) * 100, 2) : 0;
   const bins = useMemo(() => histogram(residuals, 14).map((b) => ({ label: round(b.center, 3), count: b.count })), [residuals]);
   const m = round(mean(residuals), 4);
   const sd = round(stdDev(residuals), 4);
   return (
     <ChartCard
       title="Bo Residual Distribution"
-      subtitle={`Measured Bo (avg ${avgBoMeasured}) vs Model Bo · Lab Ref Bo = ${aux.labBoRb} · mean residual = ${m}, σ = ${sd}`}
+      subtitle={`[CONFIG PARITY + LAB ANCHOR] Meter Bo (avg ${avgBoMeasured}) vs Aux Bo (mean ${m}, σ=${sd}) · vs Lab Bo (${aux.labBoRb}): ${labBoDevPct >= 0 ? "+" : ""}${labBoDevPct}%`}
     >
       <ResponsiveContainer width="100%" height={295}>
         <BarChart data={bins} margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>

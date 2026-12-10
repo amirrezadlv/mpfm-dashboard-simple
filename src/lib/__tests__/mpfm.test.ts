@@ -76,7 +76,7 @@ describe("pvt.ts - ISO 5167 Venturi, in-situ WLR density, and Black-Oil gas", ()
   it("applies ISO 5167 (1 - beta^4) velocity-of-approach factor in Venturi dP", () => {
     const r = loadSampleDataset().rows[4];
     const derived = computeDerivedRow(r, defaultAuxParams);
-    const qTot = (r.actOil * 0.158987 + r.actWater * 0.158987 + r.actGas * 0.0283168) / 86400;
+    const qTot = (r.actOil * 0.158987294928 + r.actWater * 0.158987294928 + r.actGas * 0.028316846592) / 86400;
     const beta = defaultAuxParams.throatDiameterMm / defaultAuxParams.pipeInternalDiameterMm;
     const aThroat = Math.PI * (defaultAuxParams.throatDiameterMm / 1000 / 2) ** 2;
     const vThroat = qTot / (defaultAuxParams.dischargeCoefficient * aThroat);
@@ -205,13 +205,13 @@ describe("v4.0 MPFM Physics: Volume-weighted & Time-weighted KPIs, Diagnostics, 
     expect(qSi.value).toBeCloseTo(158.99, 1);
   });
 
-  it("evaluates 6-gate MPFM meter health diagnostics and detects phase inversion / freshness", async () => {
+  it("evaluates 7-gate MPFM meter health diagnostics and detects phase inversion / freshness", async () => {
     const { computeMeterDiagnostics } = await import("../diagnostics");
     const sample = loadSampleDataset();
     const derived = sample.rows.map((r) => computeDerivedRow(r, defaultAuxParams));
     const lastTs = sample.rows[sample.rows.length - 1].timestamp.getTime();
     const report = computeMeterDiagnostics(sample.rows, derived, defaultAuxParams, lastTs + 30_000);
-    expect(report.checks).toHaveLength(6);
+    expect(report.checks).toHaveLength(7);
     expect(report.checks.find((c) => c.id === "freshness")!.status).toBe("PASS");
   });
 
