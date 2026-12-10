@@ -1,5 +1,5 @@
 /**
- * Black-oil PVT engine, external lab-anchor conversions & multiphase flow physics (v4.5).
+ * Black-oil PVT engine, external lab-anchor conversions & multiphase flow physics (v5.0).
  *
  * Conversion factors are modeled as bilinear functions of line temperature T (deg C)
  * and line pressure P (bar(a)):
@@ -365,4 +365,51 @@ export function computeLabBenchmark(
   }
 
   return { sampleAgeDays, isSampleStale, metrics };
+}
+
+export interface BoAndDensityDriftSummary {
+  meanBoMeasured: number | null;
+  labBoRef: number | null;
+  boDevPct: number | null;
+  meanOilDensity: number | null;
+  labOilDensityRef: number | null;
+  oilDensityDevPct: number | null;
+}
+
+/**
+ * Summarizes time-window MPFM measured Bo (Act Oil / Std Oil) and line oil density
+ * against external laboratory anchors (Lab Bo and Lab API gravity -> kg/m3).
+ */
+export function summarizeBoAndDensityDrift(
+  derived: DerivedRow[],
+  aux: AuxParams
+): BoAndDensityDriftSummary {
+  const validBo = derived
+    .filter((d) => d.row.stdOil > 0 && Number.isFinite(d.boMeasured))
+    .map((d) => d.boMeasured);
+  const meanBoMeasured = validBo.length > 0 ? mean(validBo) : null;
+  const labBoRef = Number.isFinite(aux.labBoRb) && aux.labBoRb > 0 ? aux.labBoRb : null;
+  const boDevPct =
+    meanBoMeasured !== null && labBoRef !== null
+      ? ((meanBoMeasured - labBoRef) / labBoRef) * 100
+      : null;
+
+  const validDens = derived
+    .map((d) => d.row.oilDensity)
+    .filter((v) => Number.isFinite(v) && v > 0);
+  const meanOilDensity = validDens.length > 0 ? mean(validDens) : null;
+  const labOilDensityRef = apiGravityToDensityKgM3(aux.labApiGravity);
+  const oilDensityDevPct =
+    meanOilDensity !== null && labOilDensityRef !== null
+      ? ((meanOilDensity - labOilDensityRef) / labOilDensityRef) * 100
+      : null;
+
+  return {
+    meanBoMeasured,
+    labBoRef,
+    boDevPct,
+    meanOilDensity,
+    labOilDensityRef,
+    oilDensityDevPct,
+  };
 }

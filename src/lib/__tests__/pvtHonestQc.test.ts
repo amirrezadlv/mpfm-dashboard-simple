@@ -1,9 +1,10 @@
 /**
- * Honest Physics & External QC Upgrade Tests (v4.4 / v4.5 — TDD RED -> GREEN).
+ * Honest Physics & External QC Upgrade Tests (v4.4 / v4.4.1 / v4.5 / v5.0 - TDD RED -> GREEN).
  * Verifies Roxar 2600MV defaults, total-std gas basis, API MPMS Ch. 20.3
  * Act-vs-Std mass-balance closure, partial-null mass channel symmetry,
  * GOR < Rs physical violation flag & diagnostic escalation, CSV export parity,
- * external lab-anchor conversions (API, salinity, sample age), and 7-gate scope tagging.
+ * 7-gate diagnostic scope tagging, external lab-anchor conversions, and
+ * v5.0 lab-anchored Bo / oil density drift summary.
  */
 import { describe, expect, it } from "vitest";
 import { computeDerivedRow } from "../pvt";
@@ -242,5 +243,41 @@ describe("v4.5 External Lab-Anchor Engine (API, Salinity, Sample Age & Benchmark
     expect(bench.metrics.find((m: { id: string }) => m.id === "gor")?.devPct).toBeCloseTo(0, 1);
     expect(bench.metrics.find((m: { id: string }) => m.id === "bo")?.devPct).toBeCloseTo(0, 1);
     expect(bench.metrics.find((m: { id: string }) => m.id === "bsw")?.devPct).toBeCloseTo(0, 1);
+  });
+});
+
+describe("v5.0 Scientific Purification & Lab-Anchored Bo/Density Drift", () => {
+  it("summarizes measured Bo and oil density drift against external lab anchors", async () => {
+    const pvt = await import("../pvt");
+    const rows = [
+      makeRow({ idx: 0, stdOil: 1000, actOil: 1000, oilDensity: 904 }), // Bo_meas = 1.000
+      makeRow({ idx: 1, stdOil: 1000, actOil: 1000, oilDensity: 904 }),
+    ];
+    const derived = rows.map((r) => computeDerivedRow(r, defaultAuxParams));
+    const aux = {
+      ...defaultAuxParams,
+      labBoRb: 1.05,
+      labApiGravity: 27.5, // ~889.06 kg/m3
+    };
+    const drift = pvt.summarizeBoAndDensityDrift(derived, aux);
+    expect(drift.meanBoMeasured).toBeCloseTo(1.0, 4);
+    expect(drift.labBoRef).toBeCloseTo(1.05, 4);
+    expect(drift.boDevPct).toBeCloseTo(((1.0 - 1.05) / 1.05) * 100, 2);
+    expect(drift.meanOilDensity).toBeCloseTo(904, 1);
+    expect(drift.labOilDensityRef).toBeCloseTo(889.06, 1);
+    expect(drift.oilDensityDevPct).toBeCloseTo(((904 - 889.06) / 889.06) * 100, 1);
+  });
+
+  it("handles missing/zero oilDensity and zero labBoRb safely without NaN", async () => {
+    const pvt = await import("../pvt");
+    const rows = [makeRow({ idx: 0, stdOil: 0, actOil: 0, oilDensity: 0 })];
+    const derived = rows.map((r) => computeDerivedRow(r, defaultAuxParams));
+    const aux = { ...defaultAuxParams, labBoRb: 0, labApiGravity: 0 };
+    const drift = pvt.summarizeBoAndDensityDrift(derived, aux);
+    expect(drift.meanBoMeasured).toBeNull();
+    expect(drift.boDevPct).toBeNull();
+    expect(drift.meanOilDensity).toBeNull();
+    expect(drift.labOilDensityRef).toBeNull();
+    expect(drift.oilDensityDevPct).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 /**
- * Multiphase Flow Meter (MPFM) Engineering Workbench — Application Root (v4.5).
+ * Multiphase Flow Meter (MPFM) Engineering Workbench - Application Root (v5.0).
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import React, { useEffect, useState } from "react";
@@ -17,9 +17,8 @@ import { ImpedanceWlrChart, DensitometerScatter, GvfOffsetChart } from "./compon
 import {
   MassBalanceClosureChart,
   ExternalLabBenchmarkChart,
-  GasExpansionAndRsChart,
-  GasResidualChart,
-  BoResidualHistogram,
+  MeasuredGorChart,
+  BoAndDensityAnchorChart,
 } from "./components/charts/PvtAuditCharts";
 import CorrelationHeatmap from "./components/charts/CorrelationHeatmap";
 import { Mail, Phone, Gauge } from "lucide-react";
@@ -86,16 +85,11 @@ const PvtTab: React.FC = () => {
   const { filteredDerived, filteredRows } = useAppData();
   if (filteredRows.length === 0) return <EmptyState label="PVT audit charts" />;
   return (
-    <div className="space-y-3.5">
-      <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
-        <MassBalanceClosureChart data={filteredDerived} />
-        <ExternalLabBenchmarkChart data={filteredDerived} />
-        <GasExpansionAndRsChart data={filteredDerived} />
-        <GasResidualChart data={filteredDerived} />
-        <div className="xl:col-span-2">
-          <BoResidualHistogram data={filteredDerived} />
-        </div>
-      </div>
+    <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+      <MassBalanceClosureChart data={filteredDerived} />
+      <ExternalLabBenchmarkChart data={filteredDerived} />
+      <MeasuredGorChart data={filteredDerived} />
+      <BoAndDensityAnchorChart data={filteredDerived} />
     </div>
   );
 };
@@ -156,7 +150,7 @@ const DashboardShell: React.FC = () => {
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#cbd2d9] bg-[#f4f6f9] px-4 py-2 text-[11px] text-[#52606d] dark:border-slate-700 dark:bg-[#1e252e] dark:text-slate-400 sm:px-5">
           <div className="flex items-center gap-1.5">
             <Gauge size={12} className="text-[#334e68] dark:text-slate-300" />
-            <span>MPFM Engineering Workbench v4.5 — Client-Side Multiphase Telemetry &amp; Lab-Anchored PVT QC</span>
+            <span>MPFM Engineering Workbench v5.0 - Client-Side Multiphase Telemetry &amp; Lab-Anchored PVT QC</span>
           </div>
           <div className="flex flex-wrap items-center gap-3.5">
             <span className="font-semibold text-[#334e68] dark:text-slate-200">Amirreza Dalvand</span>
