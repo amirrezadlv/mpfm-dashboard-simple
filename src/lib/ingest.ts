@@ -1,6 +1,8 @@
 /**
  * Multi-source ingestion: internal sample dataset, uploaded Excel workbook,
- * and a live Google Sheet link.
+ * and a live Google Sheet link. Every source funnels through the same
+ * header-agnostic classifier so no naming convention is ever assumed.
+ *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import * as XLSX from "xlsx";
@@ -54,9 +56,13 @@ export async function loadExcelFile(file: File): Promise<IngestResult> {
   const sheet = wb.Sheets[sheetName];
   const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: "" }) as unknown[][];
   const table = buildTableFromAoA(aoa);
-  if (table.headers.length === 0) throw new Error("The uploaded workbook appears to be empty.");
+  if (table.headers.length === 0) {
+    throw new Error("The uploaded workbook appears to be empty.");
+  }
   const { data, unmatchedHeaders, matchedFieldCount, warnings } = classifyAndBuild(table);
-  if (data.length === 0) throw new Error("No usable data rows were found in the uploaded workbook.");
+  if (data.length === 0) {
+    throw new Error("No usable data rows were found in the uploaded workbook.");
+  }
   return {
     rows: data,
     meta: {
@@ -71,6 +77,7 @@ export async function loadExcelFile(file: File): Promise<IngestResult> {
   };
 }
 
+/** Extracts the ?sheet= query parameter (ID or full URL) from window.location.search. */
 export function extractSheetParamFromSearch(search: string): string | null {
   if (!search) return null;
   const params = new URLSearchParams(search);
@@ -78,6 +85,7 @@ export function extractSheetParamFromSearch(search: string): string | null {
   return raw && raw.length > 0 ? raw : null;
 }
 
+/** Extracts the bare Google Sheet ID from either a share URL or a bare Sheet ID. */
 export function extractGoogleSheetId(urlOrId: string): string {
   const trimmed = urlOrId.trim();
   const idMatch = trimmed.match(/\/d\/([a-zA-Z0-9-_]+)/);
@@ -86,25 +94,29 @@ export function extractGoogleSheetId(urlOrId: string): string {
   throw new Error("Could not find a Google Sheet ID in the provided link.");
 }
 
-export function toGoogleSheetCsvUrl(urlOrId: string): string {
+/** Converts a Google Sheets share URL or bare Sheet ID into a CSV export URL. */
+export function toGoogleSheetCsvUrl(urlOrId: string, cacheBust = false): string {
   const trimmed = urlOrId.trim();
   const sheetId = extractGoogleSheetId(trimmed);
   const gidMatch = trimmed.match(/[?#&]gid=([0-9]+)/);
   const gid = gidMatch ? gidMatch[1] : "0";
-  return `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}`;
+  const base = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}`;
+  return cacheBust ? `${base}&_ts=${Date.now()}` : base;
 }
 
 export async function loadGoogleSheet(url: string, signal?: AbortSignal): Promise<IngestResult> {
-  const csvUrl = toGoogleSheetCsvUrl(url);
+  const csvUrl = toGoogleSheetCsvUrl(url, true);
   let text: string;
   try {
-    const res = await fetch(csvUrl, { credentials: "omit", signal });
+    const res = await fetch(csvUrl, { credentials: "omit", cache: "no-store", signal });
     if (!res.ok) {
       throw new Error(`Google Sheets responded with HTTP ${res.status}. Ensure sharing is set to "Anyone with the link".`);
     }
     text = await res.text();
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
     throw new Error(
       `Unable to fetch the Google Sheet. Make sure it is published/shared as "Anyone with the link can view". (${
         err instanceof Error ? err.message : String(err)
@@ -114,9 +126,13 @@ export async function loadGoogleSheet(url: string, signal?: AbortSignal): Promis
   const parsed = Papa.parse<string[]>(text, { skipEmptyLines: true });
   const aoa = parsed.data as unknown[][];
   const table = buildTableFromAoA(aoa);
-  if (table.headers.length === 0) throw new Error("The Google Sheet appears to be empty.");
+  if (table.headers.length === 0) {
+    throw new Error("The Google Sheet appears to be empty.");
+  }
   const { data, unmatchedHeaders, matchedFieldCount, warnings } = classifyAndBuild(table);
-  if (data.length === 0) throw new Error("No usable numeric data rows were found in the Google Sheet.");
+  if (data.length === 0) {
+    throw new Error("No usable numeric data rows were found in the Google Sheet.");
+  }
   return {
     rows: data,
     meta: {

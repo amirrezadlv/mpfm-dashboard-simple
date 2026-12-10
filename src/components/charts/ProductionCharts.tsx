@@ -1,7 +1,8 @@
 /**
  * Production analytics charts: Actual vs Standard oil rate (point-by-point),
  * rates-by-pressure-quartile, and Venturi differential pressure / velocity profiles
- * (point-by-point with timestamp-persistent Brush).
+ * (point-by-point with timestamp-persistent Brush). All charts respect the active
+ * unit system (Field / Mixed / SI).
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -28,6 +29,7 @@ import {
   resolveBrushIndicesByTimestamp,
 } from "../../lib/downsample";
 import { quartileEdges, mean, round } from "../../lib/stats";
+import { BBL_TO_M3, baraToPsig } from "../../lib/units";
 import { useAppData } from "../../context/AppDataContext";
 import ChartCard from "../ChartCard";
 import { AxisUnitHeader } from "./AxisUnitHeader";
@@ -36,6 +38,11 @@ const numFormatter = (v: unknown): string => (typeof v === "number" ? String(rou
 const numFormatter3 = (v: unknown): string => (typeof v === "number" ? String(round(v, 3)) : String(v ?? ""));
 
 export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const { unitSystem } = useAppData();
+  const isSi = unitSystem === "si";
+  const liqFactor = isSi ? BBL_TO_M3 : 1;
+  const liqUnit = isSi ? "Sm³/d" : "bbl/d";
+
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
@@ -44,10 +51,10 @@ export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ dat
     () =>
       downsample(data, 300).map((d) => ({
         t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
-        actual: d.row.actOil,
-        standard: d.row.stdOil,
+        actual: round(d.row.actOil * liqFactor, 2),
+        standard: round(d.row.stdOil * liqFactor, 2),
       })),
-    [data, spanMin]
+    [data, spanMin, liqFactor]
   );
   return (
     <ChartCard
@@ -63,14 +70,14 @@ export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ dat
             fontSize={11.5}
             tickMargin={5}
             width={62}
-            label={<AxisUnitHeader text="bbl/d" color={CHART.axis} align="left" />}
+            label={<AxisUnitHeader text={liqUnit} color={CHART.axis} align="left" />}
           />
           <Tooltip contentStyle={TOOLTIP_STYLE} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
           <Line
             type="monotone"
             dataKey="actual"
-            name="Act. Oil Rate (bbl/d)"
+            name={`Act. Oil Rate (${liqUnit})`}
             stroke={CHART.navyLine}
             strokeWidth={0}
             legendType="circle"
@@ -81,7 +88,7 @@ export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ dat
           <Line
             type="monotone"
             dataKey="standard"
-            name="Std. Oil Rate (bbl/d)"
+            name={`Std. Oil Rate (${liqUnit})`}
             stroke={CHART.oil}
             strokeWidth={0}
             legendType="circle"
@@ -96,6 +103,12 @@ export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ dat
 };
 
 export const PressureQuartileChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const { unitSystem } = useAppData();
+  const isSi = unitSystem === "si";
+  const isField = unitSystem === "oilfield";
+  const liqFactor = isSi ? BBL_TO_M3 : 1;
+  const liqUnit = isSi ? "Sm³/d" : "bbl/d";
+
   const chartData = useMemo(() => {
     const pressures = data.map((d) => d.row.pressureBara);
     const edges = quartileEdges(pressures);
@@ -108,16 +121,19 @@ export const PressureQuartileChart: React.FC<{ data: DerivedRow[] }> = ({ data }
           ? d.row.pressureBara >= lo && d.row.pressureBara <= hi
           : d.row.pressureBara >= lo && d.row.pressureBara < hi
       );
+      const loDisp = isField ? baraToPsig(lo) : lo;
+      const hiDisp = isField ? baraToPsig(hi) : hi;
+      const pUnit = isField ? "psig" : "bar(a)";
       return {
         label,
-        range: `${round(lo, 1)}–${round(hi, 1)} bar(a)`,
-        oil: mean(bucket.map((d) => d.row.stdOil)),
-        water: mean(bucket.map((d) => d.row.stdWater)),
+        range: `${round(loDisp, 1)}–${round(hiDisp, 1)} ${pUnit}`,
+        oil: mean(bucket.map((d) => d.row.stdOil * liqFactor)),
+        water: mean(bucket.map((d) => d.row.stdWater * liqFactor)),
         wc: mean(bucket.map((d) => d.row.stdWatercut)),
         gvf: mean(bucket.map((d) => d.row.actGVF)),
       };
     });
-  }, [data]);
+  }, [data, liqFactor, isField]);
 
   return (
     <ChartCard
@@ -134,7 +150,7 @@ export const PressureQuartileChart: React.FC<{ data: DerivedRow[] }> = ({ data }
             fontSize={11.5}
             tickMargin={5}
             width={62}
-            label={<AxisUnitHeader text="bbl/d" color={CHART.axis} align="left" />}
+            label={<AxisUnitHeader text={liqUnit} color={CHART.axis} align="left" />}
           />
           <YAxis
             yAxisId="pct"
@@ -148,8 +164,8 @@ export const PressureQuartileChart: React.FC<{ data: DerivedRow[] }> = ({ data }
           />
           <Tooltip contentStyle={TOOLTIP_STYLE} formatter={numFormatter} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
-          <Bar yAxisId="rate" dataKey="oil" name="Avg Std. Oil (bbl/d)" fill={CHART.oil} radius={[3, 3, 0, 0]} maxBarSize={36} />
-          <Bar yAxisId="rate" dataKey="water" name="Avg Std. Water (bbl/d)" fill={CHART.water} radius={[3, 3, 0, 0]} maxBarSize={36} />
+          <Bar yAxisId="rate" dataKey="oil" name={`Avg Std. Oil (${liqUnit})`} fill={CHART.oil} radius={[3, 3, 0, 0]} maxBarSize={36} />
+          <Bar yAxisId="rate" dataKey="water" name={`Avg Std. Water (${liqUnit})`} fill={CHART.water} radius={[3, 3, 0, 0]} maxBarSize={36} />
           <Bar yAxisId="pct" dataKey="wc" name="Avg Watercut (%)" fill={CHART.purple} radius={[3, 3, 0, 0]} maxBarSize={36} />
           <Bar yAxisId="pct" dataKey="gvf" name="Avg GVF (%)" fill={CHART.teal} radius={[3, 3, 0, 0]} maxBarSize={36} />
         </BarChart>

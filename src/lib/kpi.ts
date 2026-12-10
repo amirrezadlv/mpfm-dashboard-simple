@@ -1,7 +1,9 @@
 /**
  * Physics-grade MPFM KPI engine:
- * - Time-weighted (trapezoidal delta-t) averages for rates, P, and T.
- * - Volume-weighted (flow-weighted) averages for ratio KPIs (Water Cut, GOR, GVF).
+ * - Time-weighted (trapezoidal delta-t) averages for rates, P, and T so irregular
+ *   sampling intervals or telemetry dropouts never bias averages.
+ * - Volume-weighted (flow-weighted) averages for ratio KPIs (Water Cut, GOR, GVF)
+ *   per API MPMS Ch. 20.3 / NFOGM multiphase metering practice.
  * - Includes Total Liquid Rate, Window Cumulative Oil Volume, and rolling COV (%).
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
@@ -25,6 +27,10 @@ export interface KpiValue {
 
 const FT3_PER_BBL = 5.614583333;
 
+/**
+ * Returns the "current operating state" subset: rows within the last 10 minutes
+ * of data, falling back to the last 10 data points when sparse.
+ */
 export function getCurrentStateWindow(rows: MpfmRow[]): MpfmRow[] {
   if (rows.length === 0) return [];
   const lastTime = rows[rows.length - 1].minutesFromStart;
@@ -33,6 +39,10 @@ export function getCurrentStateWindow(rows: MpfmRow[]): MpfmRow[] {
   return rows.slice(Math.max(0, rows.length - 10));
 }
 
+/**
+ * Trapezoidal time-weighted mean over minutesFromStart. Falls back to simple mean
+ * when fewer than 2 points exist or total elapsed time is 0.
+ */
 export function timeWeightedMean(rows: MpfmRow[], getter: (r: MpfmRow) => number): number {
   if (rows.length === 0) return 0;
   if (rows.length === 1) return getter(rows[0]);
@@ -49,6 +59,9 @@ export function timeWeightedMean(rows: MpfmRow[], getter: (r: MpfmRow) => number
   return weightedSum / totalDt;
 }
 
+/**
+ * Integrates a daily flowrate (e.g. bbl/d) over elapsed minutesFromStart -> total volume (bbl).
+ */
 export function integrateDailyRate(rows: MpfmRow[], getter: (r: MpfmRow) => number): number {
   if (rows.length < 2) return 0;
   let vol = 0;
@@ -66,7 +79,7 @@ function flowWeightedWatercut(rows: MpfmRow[]): number {
   const qOil = timeWeightedMean(rows, (r) => Math.max(0, r.stdOil));
   const qWat = timeWeightedMean(rows, (r) => Math.max(0, r.stdWater));
   const qLiq = qOil + qWat;
-  if (qLiq > 1e-6 && qWat > 0) {
+  if (qLiq > 1e-6) {
     return (qWat / qLiq) * 100;
   }
   return timeWeightedMean(rows, (r) => r.stdWatercut);
@@ -76,7 +89,7 @@ function flowWeightedGor(rows: MpfmRow[]): number {
   if (rows.length === 0) return 0;
   const qOil = timeWeightedMean(rows, (r) => Math.max(0, r.stdOil));
   const qGas = timeWeightedMean(rows, (r) => Math.max(0, r.stdGas));
-  if (qOil > 1e-6 && qGas > 0) {
+  if (qOil > 1e-6) {
     return qGas / qOil;
   }
   return timeWeightedMean(rows, (r) => r.gor);
@@ -111,16 +124,76 @@ interface MetricSpec {
 }
 
 const METRIC_SPECS: MetricSpec[] = [
-  { key: "oil", label: "Net Oil (Std.)", basis: "Time-Wtd", calc: (s) => timeWeightedMean(s, (r) => r.stdOil), covGetter: (r) => r.stdOil },
-  { key: "gas", label: "Gas Rate (Std.)", basis: "Time-Wtd", calc: (s) => timeWeightedMean(s, (r) => r.stdGas), covGetter: (r) => r.stdGas },
-  { key: "water", label: "Water Rate (Std.)", basis: "Time-Wtd", calc: (s) => timeWeightedMean(s, (r) => r.stdWater), covGetter: (r) => r.stdWater },
-  { key: "liquid", label: "Total Liquid (Std.)", basis: "Time-Wtd", calc: (s) => timeWeightedMean(s, (r) => r.stdOil + r.stdWater), covGetter: (r) => r.stdOil + r.stdWater },
-  { key: "watercut", label: "Water Cut", basis: "Flow-Wtd", calc: flowWeightedWatercut, covGetter: (r) => r.stdWatercut },
-  { key: "gvf", label: "Gas Volume Fraction", basis: "Flow-Wtd", calc: flowWeightedGvf, covGetter: (r) => r.actGVF },
-  { key: "gor", label: "GOR (Std.)", basis: "Flow-Wtd", calc: flowWeightedGor, covGetter: (r) => r.gor },
-  { key: "pressure", label: "Line Pressure", basis: "Time-Wtd", calc: (s) => timeWeightedMean(s, (r) => r.pressureBara), covGetter: (r) => r.pressureBara },
-  { key: "temperature", label: "Line Temperature", basis: "Time-Wtd", calc: (s) => timeWeightedMean(s, (r) => r.temperatureC), covGetter: (r) => r.temperatureC },
-  { key: "cumOil", label: "Window Cum. Oil", basis: "Integrated", calc: (s) => integrateDailyRate(s, (r) => r.stdOil), covGetter: (r) => r.stdOil },
+  {
+    key: "oil",
+    label: "Net Oil (Std.)",
+    basis: "Time-Wtd",
+    calc: (s) => timeWeightedMean(s, (r) => r.stdOil),
+    covGetter: (r) => r.stdOil,
+  },
+  {
+    key: "gas",
+    label: "Gas Rate (Std.)",
+    basis: "Time-Wtd",
+    calc: (s) => timeWeightedMean(s, (r) => r.stdGas),
+    covGetter: (r) => r.stdGas,
+  },
+  {
+    key: "water",
+    label: "Water Rate (Std.)",
+    basis: "Time-Wtd",
+    calc: (s) => timeWeightedMean(s, (r) => r.stdWater),
+    covGetter: (r) => r.stdWater,
+  },
+  {
+    key: "liquid",
+    label: "Total Liquid (Std.)",
+    basis: "Time-Wtd",
+    calc: (s) => timeWeightedMean(s, (r) => r.stdOil + r.stdWater),
+    covGetter: (r) => r.stdOil + r.stdWater,
+  },
+  {
+    key: "watercut",
+    label: "Water Cut",
+    basis: "Flow-Wtd",
+    calc: flowWeightedWatercut,
+    covGetter: (r) => r.stdWatercut,
+  },
+  {
+    key: "gvf",
+    label: "Gas Volume Fraction",
+    basis: "Flow-Wtd",
+    calc: flowWeightedGvf,
+    covGetter: (r) => r.actGVF,
+  },
+  {
+    key: "gor",
+    label: "GOR (Std.)",
+    basis: "Flow-Wtd",
+    calc: flowWeightedGor,
+    covGetter: (r) => r.gor,
+  },
+  {
+    key: "pressure",
+    label: "Line Pressure",
+    basis: "Time-Wtd",
+    calc: (s) => timeWeightedMean(s, (r) => r.pressureBara),
+    covGetter: (r) => r.pressureBara,
+  },
+  {
+    key: "temperature",
+    label: "Line Temperature",
+    basis: "Time-Wtd",
+    calc: (s) => timeWeightedMean(s, (r) => r.temperatureC),
+    covGetter: (r) => r.temperatureC,
+  },
+  {
+    key: "cumOil",
+    label: "Window Cum. Oil",
+    basis: "Integrated",
+    calc: (s) => integrateDailyRate(s, (r) => r.stdOil),
+    covGetter: (r) => r.stdOil,
+  },
 ];
 
 export function computeKpis(rows: MpfmRow[], unitSystem: UnitSystem = "mixed"): KpiValue[] {

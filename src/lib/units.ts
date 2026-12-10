@@ -7,11 +7,13 @@ export type UnitSystem = "oilfield" | "mixed" | "si";
 
 const ATM_BAR = 1.01325;
 const ATM_PSI = 14.6959;
-const BBL_TO_M3 = 0.158987294928;
+export const BBL_TO_M3 = 0.158987294928;
 const M3_TO_BBL = 1 / BBL_TO_M3;
-const FT3_TO_M3 = 0.028316846592;
+export const FT3_TO_M3 = 0.028316846592;
 const M3_TO_FT3 = 1 / FT3_TO_M3;
+export const SCF_BBL_TO_SM3_SM3 = FT3_TO_M3 / BBL_TO_M3;
 
+/** Detects pressure unit hints from a header string and normalizes a raw value to bar(a). */
 export function normalizePressureToBara(value: number, header: string): { bara: number; unitLabel: string } {
   const h = header.toLowerCase();
   if (h.includes("psi")) {
@@ -35,6 +37,7 @@ export function normalizePressureToBara(value: number, header: string): { bara: 
   return { bara: (value + ATM_PSI) * 0.0689476, unitLabel: "psig (assumed)" };
 }
 
+/** Detects temperature unit hints from a header string and normalizes a raw value to °C. */
 export function normalizeTemperatureToC(value: number, header: string): { celsius: number; unitLabel: string } {
   const h = header.toLowerCase();
   if (h.includes("deg f") || h.includes("°f") || h.includes("(f)") || /\bf\b/.test(h)) {
@@ -49,6 +52,7 @@ export function normalizeTemperatureToC(value: number, header: string): { celsiu
   return { celsius: ((value - 32) * 5) / 9, unitLabel: "°F (assumed)" };
 }
 
+/** Normalizes liquid flow rate to bbl/d based on header unit hints. */
 export function normalizeLiquidRateToBpd(value: number, header: string): number {
   if (!Number.isFinite(value)) return value;
   const h = header.toLowerCase();
@@ -64,6 +68,7 @@ export function normalizeLiquidRateToBpd(value: number, header: string): number 
   return value;
 }
 
+/** Normalizes gas flow rate to scf/d (or ft3/d for actual gas) based on header unit hints. */
 export function normalizeGasRateToScfd(value: number, header: string): number {
   if (!Number.isFinite(value)) return value;
   const h = header.toLowerCase();
@@ -96,6 +101,13 @@ export function baraToPsig(bara: number): number {
   return bara / 0.0689476 - ATM_PSI;
 }
 
+/**
+ * Converts internal canonical KPI values (bbl/d, scf/d, bar(a), °C, scf/bbl, bbl)
+ * into the selected display unit system:
+ *  - oilfield: psig, °F, SBPD, MSCFD, scf/bbl, SBBL
+ *  - mixed:    bar(a), °C, SBPD, SCFD, scf/bbl, SBBL
+ *  - si:       bar(a), °C, Sm³/d, Sm³/d, Sm³/Sm³, Sm³
+ */
 export function convertKpiForUnitSystem(
   key: string,
   value: number,
@@ -111,7 +123,7 @@ export function convertKpiForUnitSystem(
     return { value, unit: "SCFD" };
   }
   if (key === "gor") {
-    if (system === "si") return { value: value * (FT3_TO_M3 / BBL_TO_M3), unit: "Sm³/Sm³" };
+    if (system === "si") return { value: value * SCF_BBL_TO_SM3_SM3, unit: "Sm³/Sm³" };
     return { value, unit: "scf/bbl" };
   }
   if (key === "pressure") {

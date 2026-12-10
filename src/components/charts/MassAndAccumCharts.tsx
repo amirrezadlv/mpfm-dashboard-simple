@@ -1,5 +1,5 @@
 /**
- * Roxar MPFM Extended Log Channel Charts:
+ * MPFM Extended Log Channel Charts:
  * 1. Cumulative Produced Volumes (Std. Accum. Oil / Water / Gas with trapezoidal fallback)
  * 2. Phase Mass Flowrate Breakdown & Std-vs-Act Total Mass Conservation Check (t/d)
  *
@@ -20,10 +20,19 @@ import {
 import type { DerivedRow } from "../../lib/pvt";
 import { CHART, TOOLTIP_STYLE } from "../../lib/theme";
 import { downsample, formatTimeLabelForSpan } from "../../lib/downsample";
+import { BBL_TO_M3, FT3_TO_M3 } from "../../lib/units";
+import { useAppData } from "../../context/AppDataContext";
 import ChartCard from "../ChartCard";
 import { AxisUnitHeader } from "./AxisUnitHeader";
 
 export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const { unitSystem } = useAppData();
+  const isSi = unitSystem === "si";
+  const liqFactor = isSi ? BBL_TO_M3 : 1;
+  const gasFactor = isSi ? FT3_TO_M3 / 1000 : 1 / 1000; // scf -> kSm3 (SI) or MSCF (Field/Mixed)
+  const liqUnit = isSi ? "Sm³" : "SBBL";
+  const gasUnit = isSi ? "kSm³" : "MSCF";
+
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
@@ -42,25 +51,28 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
         integWat += 0.5 * (data[idx - 1].row.stdWater + d.row.stdWater) * dtDay;
         integGas += 0.5 * (data[idx - 1].row.stdGas + d.row.stdGas) * dtDay;
       }
+      const rawOil = hasMeterAccum ? (d.row.stdAccumOil ?? 0) : integOil;
+      const rawWat = hasMeterAccum ? (d.row.stdAccumWater ?? 0) : integWat;
+      const rawGas = hasMeterAccum ? (d.row.stdAccumGas ?? 0) : integGas;
       return {
         t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
-        cumOil: Number((hasMeterAccum ? (d.row.stdAccumOil ?? 0) : integOil).toFixed(2)),
-        cumWater: Number((hasMeterAccum ? (d.row.stdAccumWater ?? 0) : integWat).toFixed(2)),
-        cumGasMscf: Number(((hasMeterAccum ? (d.row.stdAccumGas ?? 0) : integGas) / 1000).toFixed(3)),
+        cumOil: Number((rawOil * liqFactor).toFixed(2)),
+        cumWater: Number((rawWat * liqFactor).toFixed(2)),
+        cumGasDisp: Number((rawGas * gasFactor).toFixed(3)),
       };
     });
 
     const ds = downsample(fullSeries.map((pt, i) => ({ ...pt, _i: i })));
     return { chartData: ds, usingMeterAccum: hasMeterAccum };
-  }, [data, spanMin]);
+  }, [data, spanMin, liqFactor, gasFactor]);
 
   return (
     <ChartCard
       title="Cumulative Produced Volumes"
       subtitle={
         usingMeterAccum
-          ? "Direct Roxar accumulator channels: Std. Accum. Oil/Water (SBBL) & Gas (MSCF)"
-          : "Time-integrated cumulative volumes: Oil/Water (SBBL) & Gas (MSCF)"
+          ? `Direct MPFM accumulator channels: Std. Accum. Oil/Water (${liqUnit}) & Gas (${gasUnit})`
+          : `Time-integrated cumulative volumes: Oil/Water (${liqUnit}) & Gas (${gasUnit})`
       }
     >
       <ResponsiveContainer width="100%" height={295}>
@@ -73,7 +85,7 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
             fontSize={11.5}
             tickMargin={5}
             width={64}
-            label={<AxisUnitHeader text="SBBL" color={CHART.axis} align="left" />}
+            label={<AxisUnitHeader text={liqUnit} color={CHART.axis} align="left" />}
           />
           <YAxis
             yAxisId="gas"
@@ -82,13 +94,13 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
             fontSize={11.5}
             tickMargin={5}
             width={60}
-            label={<AxisUnitHeader text="MSCF" color={CHART.gas} align="right" />}
+            label={<AxisUnitHeader text={gasUnit} color={CHART.gas} align="right" />}
           />
           <Tooltip contentStyle={TOOLTIP_STYLE} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "6px" }} />
-          <Area yAxisId="liq" type="monotone" dataKey="cumOil" name="Cum. Oil (SBBL)" stroke={CHART.oil} fill={CHART.oil} fillOpacity={0.14} strokeWidth={1.85} />
-          <Area yAxisId="liq" type="monotone" dataKey="cumWater" name="Cum. Water (SBBL)" stroke={CHART.water} fill={CHART.water} fillOpacity={0.12} strokeWidth={1.85} />
-          <Line yAxisId="gas" type="monotone" dataKey="cumGasMscf" name="Cum. Gas (MSCF)" stroke={CHART.gas} strokeWidth={1.85} dot={false} />
+          <Area yAxisId="liq" type="monotone" dataKey="cumOil" name={`Cum. Oil (${liqUnit})`} stroke={CHART.oil} fill={CHART.oil} fillOpacity={0.14} strokeWidth={1.85} />
+          <Area yAxisId="liq" type="monotone" dataKey="cumWater" name={`Cum. Water (${liqUnit})`} stroke={CHART.water} fill={CHART.water} fillOpacity={0.12} strokeWidth={1.85} />
+          <Line yAxisId="gas" type="monotone" dataKey="cumGasDisp" name={`Cum. Gas (${gasUnit})`} stroke={CHART.gas} strokeWidth={1.85} dot={false} />
         </ComposedChart>
       </ResponsiveContainer>
     </ChartCard>

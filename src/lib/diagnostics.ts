@@ -1,5 +1,9 @@
 /**
  * 6-Gate MPFM Meter Health & Well-Test QC Diagnostic Engine.
+ * Evaluates telemetry freshness, API/NFOGM stabilization (COV), WC mass-balance
+ * consistency, gamma-density GVF closure, Venturi dP sanity, and impedance
+ * phase-inversion proximity.
+ *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import type { AuxParams, MpfmRow } from "../types";
@@ -50,13 +54,21 @@ export function computeMeterDiagnostics(
       { id: "venturi_dp", label: "Venturi dP Health", status: "FAIL", valueText: "N/A", detail: "No dP channel." },
       { id: "phase_inversion", label: "Phase Regime", status: "FAIL", valueText: "N/A", detail: "No WC data." },
     ];
-    return { overallStatus: "FAIL", stabilizationStatus: "UNSTABLE", passCount: 0, warnCount: 0, failCount: 6, checks: emptyChecks };
+    return {
+      overallStatus: "FAIL",
+      stabilizationStatus: "UNSTABLE",
+      passCount: 0,
+      warnCount: 0,
+      failCount: 6,
+      checks: emptyChecks,
+    };
   }
 
   const lastRow = rows[rows.length - 1];
   const recentRows = getCurrentStateWindow(rows);
   const recentDerived = derived.slice(Math.max(0, derived.length - recentRows.length));
 
+  // 1. Telemetry Freshness
   const ageSec = Math.max(0, Math.round((nowMs - lastRow.timestamp.getTime()) / 1000));
   let freshnessStatus: CheckStatus = "PASS";
   let freshnessValue = ageSec < 60 ? `${ageSec}s ago` : `${Math.round(ageSec / 60)}m ago`;
@@ -70,6 +82,7 @@ export function computeMeterDiagnostics(
     freshnessDetail = "Latest sample is 2-10 min old; verify PC sync heartbeat.";
   }
 
+  // 2. Well-Test Stabilization (max COV across Oil, Gas, Pressure)
   const oilCov = covPercent(recentRows.map((r) => r.stdOil));
   const gasCov = covPercent(recentRows.map((r) => r.stdGas));
   const pCov = covPercent(recentRows.map((r) => r.pressureBara));
@@ -87,8 +100,9 @@ export function computeMeterDiagnostics(
     stabDetail += " Mild variation (2.5-6%); monitor before locking well-test average.";
   }
 
+  // 3. Water Cut Mass-Balance Consistency (reported WC vs Qw / (Qo + Qw), including dry-oil wells)
   const wcDiffs = recentRows
-    .filter((r) => r.stdOil + r.stdWater > 1e-3 && r.stdWater > 0)
+    .filter((r) => r.stdOil + r.stdWater > 1e-3)
     .map((r) => Math.abs(r.stdWatercut - (r.stdWater / (r.stdOil + r.stdWater)) * 100));
   const meanWcDiff = wcDiffs.length > 0 ? mean(wcDiffs) : 0;
   let wcStatus: CheckStatus = "PASS";
@@ -101,6 +115,7 @@ export function computeMeterDiagnostics(
     wcDetail = `Reported WC differs from Qw/(Qo+Qw) by ${meanWcDiff.toFixed(2)}% (2-5% advisory).`;
   }
 
+  // 4. Gamma-Density GVF Closure
   const gvfOffsets = recentDerived.map((d) => Math.abs(d.gvfOffset)).filter((v) => Number.isFinite(v));
   const meanGvfOffset = gvfOffsets.length > 0 ? mean(gvfOffsets) : 0;
   let gvfStatus: CheckStatus = "PASS";
@@ -113,26 +128,40 @@ export function computeMeterDiagnostics(
     gvfDetail = `Mean |GVF offset| is ${meanGvfOffset.toFixed(1)}% (3-6% slip/calibration drift).`;
   }
 
+  // 5. Venturi dP Health (distinguish isolated transient zero from sustained/active zero)
   const dps = recentRows
     .map((r) => r.differentialPressure)
     .filter((v): v is number => v !== null && Number.isFinite(v));
   let dpStatus: CheckStatus = "PASS";
-  let dpValue = dps.length > 0 ? `${mean(dps).toFixed(1)}` : "N/A";
+  const dpValue = dps.length > 0 ? `${mean(dps).toFixed(1)} mbar` : "N/A";
   let dpDetail = "Venturi dP channel positive and responsive.";
   if (dps.length === 0) {
     dpStatus = "WARN";
     dpDetail = "No differential pressure (dP) channel present in dataset.";
-  } else if (dps.some((v) => v <= 0)) {
-    dpStatus = "FAIL";
-    dpDetail = "Zero or negative Venturi dP detected (check impulse line / zero drift).";
-  } else if (dps.length >= 5 && stdDev(dps) < 1e-6) {
-    dpStatus = "WARN";
-    dpDetail = "Venturi dP signal appears frozen (zero variance across recent window).";
+  } else {
+    const nonPositiveCount = dps.filter((v) => v <= 0).length;
+    const latestDp = dps[dps.length - 1];
+    if (latestDp <= 0 || nonPositiveCount / dps.length > 0.1) {
+      dpStatus = "FAIL";
+      dpDetail = `Zero or negative Venturi dP detected (${nonPositiveCount}/${dps.length} samples; check impulse line / zero drift).`;
+    } else if (nonPositiveCount > 0) {
+      dpStatus = "WARN";
+      dpDetail = `Isolated transient dP <= 0 spike (${nonPositiveCount}/${dps.length} samples); latest reading is positive.`;
+    } else if (dps.length >= 5 && stdDev(dps) < 1e-6) {
+      dpStatus = "WARN";
+      dpDetail = "Venturi dP signal appears frozen (zero variance across recent window).";
+    }
   }
 
+  // 6. Impedance Phase-Inversion Proximity (45-65% WC)
   const avgWc = mean(recentRows.map((r) => r.stdWatercut));
   let phaseStatus: CheckStatus = "PASS";
-  let phaseValue = avgWc < 45 ? `Oil-Cont (${avgWc.toFixed(1)}%)` : avgWc > 65 ? `Water-Cont (${avgWc.toFixed(1)}%)` : `Inversion (${avgWc.toFixed(1)}%)`;
+  const phaseValue =
+    avgWc < 45
+      ? `Oil-Cont (${avgWc.toFixed(1)}%)`
+      : avgWc > 65
+        ? `Water-Cont (${avgWc.toFixed(1)}%)`
+        : `Inversion (${avgWc.toFixed(1)}%)`;
   let phaseDetail = "Flow operating safely away from oil/water emulsion inversion band.";
   if (avgWc >= 45 && avgWc <= 65) {
     phaseStatus = "WARN";
@@ -153,5 +182,12 @@ export function computeMeterDiagnostics(
   const passCount = checks.filter((c) => c.status === "PASS").length;
   const overallStatus: CheckStatus = failCount > 0 ? "FAIL" : warnCount > 0 ? "WARN" : "PASS";
 
-  return { overallStatus, stabilizationStatus, passCount, warnCount, failCount, checks };
+  return {
+    overallStatus,
+    stabilizationStatus,
+    passCount,
+    warnCount,
+    failCount,
+    checks,
+  };
 }

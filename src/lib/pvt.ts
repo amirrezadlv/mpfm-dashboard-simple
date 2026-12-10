@@ -3,9 +3,9 @@
  *
  * Conversion factors are modeled as bilinear functions of line temperature T (deg C)
  * and line pressure P (bar(a)):
- *   Bo = A0 + A1*T + (B0 + B1*T) * P
+ *   Bo = clamp(A0 + A1*T + (B0 + B1*T) * P, 0.5, 5.0)
  *   Rs = max(0, D0 + D1*T + (E0 + E1*T) * P)
- *   Z  = F0 + F1*T + (G0 + G1*T) * P
+ *   Z  = clamp(F0 + F1*T + (G0 + G1*T) * P, 0.2, 1.5)
  *
  * ISO 5167 Venturi momentum flux consistency check:
  *   dP = (rho_mix / 2) * (Q_total / (Cq * A_throat))^2 * (1 - beta^4)
@@ -16,7 +16,8 @@
 import type { AuxParams, MpfmRow } from "../types";
 
 export function computeBo(t: number, p: number, aux: AuxParams): number {
-  return aux.boA0 + aux.boA1 * t + (aux.boB0 + aux.boB1 * t) * p;
+  const raw = aux.boA0 + aux.boA1 * t + (aux.boB0 + aux.boB1 * t) * p;
+  return Math.min(5.0, Math.max(0.5, raw));
 }
 
 export function computeRs(t: number, p: number, aux: AuxParams): number {
@@ -24,14 +25,15 @@ export function computeRs(t: number, p: number, aux: AuxParams): number {
 }
 
 export function computeZ(t: number, p: number, aux: AuxParams): number {
-  return aux.zF0 + aux.zF1 * t + (aux.zG0 + aux.zG1 * t) * p;
+  const raw = aux.zF0 + aux.zF1 * t + (aux.zG0 + aux.zG1 * t) * p;
+  return Math.min(1.5, Math.max(0.2, raw));
 }
 
 /** Gas formation volume factor (real-gas law), dimensionless volume ratio act/std. */
 export function computeBg(t: number, p: number, aux: AuxParams): number {
   const z = computeZ(t, p, aux);
-  const tK = t + 273.15;
-  const tScK = aux.tSc + 273.15;
+  const tK = Math.max(1, t + 273.15);
+  const tScK = Math.max(1, aux.tSc + 273.15);
   if (p <= 0) return 0;
   return (z * tK * aux.pSc) / (p * tScK);
 }
@@ -72,8 +74,8 @@ export interface DerivedRow {
   gasRateResidual: number; // measured act gas - implied act gas
 }
 
-const BBL_TO_M3 = 0.158987;
-const FT3_TO_M3 = 0.0283168;
+const BBL_TO_M3 = 0.158987294928;
+const FT3_TO_M3 = 0.028316846592;
 
 export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
   const t = row.temperatureC;
@@ -97,25 +99,30 @@ export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
   const waterFraction = liquidFraction * inSituWlrFrac;
   const oilFraction = liquidFraction * (1 - inSituWlrFrac);
 
+  // Convert standard gas density to in-situ line gas density via Bg when meter gas density is absent
+  const rhoGasLineFallback = bgModel > 0 ? aux.rhoGasStd / bgModel : aux.rhoGasStd;
+  const rhoGasSafe = row.gasDensity > 0 ? row.gasDensity : rhoGasLineFallback;
+  const rhoWaterSafe = row.waterDensity > 0 ? row.waterDensity : aux.rhoWaterStd;
+  const rhoOilSafe = row.oilDensity > 0 ? row.oilDensity : aux.rhoOilStd;
+
   const rhoMixModel = homogeneousMixtureDensity(
     gasFraction,
     waterFraction,
     oilFraction,
-    row.gasDensity || aux.rhoGasStd,
-    row.waterDensity || aux.rhoWaterStd,
-    row.oilDensity || aux.rhoOilStd
+    rhoGasSafe,
+    rhoWaterSafe,
+    rhoOilSafe
   );
   const rhoMixResidual = row.mixtureDensity - rhoMixModel;
 
   const rhoLiquid =
-    liquidFraction > 0 && row.waterDensity && row.oilDensity
-      ? (waterFraction / liquidFraction) * row.waterDensity + (oilFraction / liquidFraction) * row.oilDensity
-      : aux.rhoOilStd;
-  const rhoLiquidSafe = Number.isFinite(rhoLiquid) && rhoLiquid > 0 ? rhoLiquid : row.oilDensity || aux.rhoOilStd;
-  const rhoGasSafe = row.gasDensity || aux.rhoGasStd;
+    liquidFraction > 0
+      ? (waterFraction / liquidFraction) * rhoWaterSafe + (oilFraction / liquidFraction) * rhoOilSafe
+      : rhoOilSafe;
+  const rhoLiquidSafe = Number.isFinite(rhoLiquid) && rhoLiquid > 0 ? rhoLiquid : rhoOilSafe;
   const denomDensity = rhoLiquidSafe - rhoGasSafe;
   const gvfDensityImplied =
-    denomDensity !== 0
+    denomDensity > 1e-6
       ? Math.min(100, Math.max(0, ((rhoLiquidSafe - row.mixtureDensity) / denomDensity) * 100))
       : 0;
   const gvfOffset = row.actGVF - gvfDensityImplied;

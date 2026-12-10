@@ -1,8 +1,9 @@
 /**
  * Global application state: dataset, time-window filtering, persistent
- * timestamp-anchored brush range lock, unit system, theme mode (Engineering
- * Light Gray / Control-Room Charcoal), live presets, meter health diagnostics,
- * and derived-row memoization.
+ * timestamp-anchored brush range lock (propagated across KPIs, diagnostics,
+ * CSV export, and all charts), unit system, theme mode (Engineering Light Gray /
+ * Control-Room Charcoal), live presets, meter health diagnostics, and
+ * single-pass derived-row memoization.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -11,7 +12,11 @@ import type { AuxParams, DatasetMeta, MpfmRow } from "../types";
 import { defaultAuxParams } from "../data/defaultsAux";
 import { loadExcelFile, loadGoogleSheet, loadSampleDataset } from "../lib/ingest";
 import { computeDerivedRow, type DerivedRow } from "../lib/pvt";
-import { filterRowsByWindow, type TimeWindowMinutes } from "../lib/exportAndFilter";
+import {
+  filterRowsByBrushRange,
+  filterRowsByWindow,
+  type TimeWindowMinutes,
+} from "../lib/exportAndFilter";
 import { computeMeterDiagnostics, type MeterDiagnosticsReport } from "../lib/diagnostics";
 import type { UnitSystem } from "../lib/units";
 import {
@@ -31,8 +36,12 @@ export interface BrushTimeRangeMs {
 
 interface AppDataContextValue {
   rows: MpfmRow[];
+  /** Rows filtered by top-bar time window AND active brush range lock. */
   filteredRows: MpfmRow[];
   derived: DerivedRow[];
+  /** Derived rows for the top-bar time window (used by Brush-hosting charts so full slider context stays draggable). */
+  windowedDerived: DerivedRow[];
+  /** Derived rows restricted to BOTH top-bar time window and locked brush range (used by KPIs, diagnostics, CSV, and non-Brush charts). */
   filteredDerived: DerivedRow[];
   diagnostics: MeterDiagnosticsReport;
   meta: DatasetMeta | null;
@@ -80,6 +89,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [presets, setPresets] = useState<SheetPreset[]>(() => loadSavedPresets());
 
   const isPollingRef = useRef(false);
+  const currentSheetUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -120,6 +130,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setError(null);
     try {
       const result = loadSampleDataset();
+      currentSheetUrlRef.current = null;
       setRows(result.rows);
       setMeta(result.meta);
       setBrushRangeMs(null);
@@ -136,6 +147,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setError(null);
     try {
       const result = await loadExcelFile(file);
+      currentSheetUrlRef.current = null;
       setRows(result.rows);
       setMeta(result.meta);
       setBrushRangeMs(null);
@@ -152,14 +164,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setError(null);
     try {
       const result = await loadGoogleSheet(url);
+      const switchingSheets =
+        currentSheetUrlRef.current !== null && currentSheetUrlRef.current !== result.meta.label;
+      currentSheetUrlRef.current = result.meta.label;
       setRows(result.rows);
-      setMeta((prev) => {
-        // Only clear custom brush lock if switching to a different sheet URL.
-        if (prev?.label && prev.label !== result.meta.label) {
-          setBrushRangeMs(null);
-        }
-        return result.meta;
-      });
+      setMeta(result.meta);
+      if (switchingSheets) {
+        setBrushRangeMs(null);
+      }
       setLastRefreshedAt(new Date());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -193,9 +205,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isPollingRef.current = true;
         const result = await loadGoogleSheet(url, activeController.signal);
         if (cancelled) return;
-        // Preserve active timeWindowMinutes and brushRangeMs across live updates!
+        // Preserve active timeWindowMinutes and brushRangeMs across live updates.
         setRows(result.rows);
         setMeta(result.meta);
+        setError(null);
         setLastRefreshedAt(new Date());
       } catch (e) {
         if (e instanceof DOMException && e.name === "AbortError") return;
@@ -213,16 +226,30 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [meta?.source, meta?.label, autoRefreshEnabled]);
 
-  const filteredRows = useMemo(
+  // Single-pass derived computation, then slice by time window and locked brush range.
+  const derived = useMemo(() => rows.map((r) => computeDerivedRow(r, aux)), [rows, aux]);
+
+  const windowedRows = useMemo(
     () => filterRowsByWindow(rows, timeWindowMinutes),
     [rows, timeWindowMinutes]
   );
 
-  const derived = useMemo(() => rows.map((r) => computeDerivedRow(r, aux)), [rows, aux]);
-  const filteredDerived = useMemo(
-    () => filteredRows.map((r) => computeDerivedRow(r, aux)),
-    [filteredRows, aux]
+  const windowedDerived = useMemo(() => {
+    if (windowedRows.length === rows.length) return derived;
+    const startIdx = rows.length - windowedRows.length;
+    return derived.slice(Math.max(0, startIdx));
+  }, [derived, rows.length, windowedRows.length]);
+
+  const filteredRows = useMemo(
+    () => filterRowsByBrushRange(windowedRows, brushRangeMs),
+    [windowedRows, brushRangeMs]
   );
+
+  const filteredDerived = useMemo(() => {
+    if (!brushRangeMs || filteredRows.length === windowedRows.length) return windowedDerived;
+    const allowed = new Set(filteredRows.map((r) => r.idx));
+    return windowedDerived.filter((d) => allowed.has(d.row.idx));
+  }, [windowedDerived, windowedRows.length, filteredRows, brushRangeMs]);
 
   const diagnostics = useMemo(
     () => computeMeterDiagnostics(filteredRows, filteredDerived, aux),
@@ -233,6 +260,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     rows,
     filteredRows,
     derived,
+    windowedDerived,
     filteredDerived,
     diagnostics,
     meta,

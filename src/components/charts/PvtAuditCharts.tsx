@@ -1,6 +1,7 @@
 /**
  * PVT audit charts: Gas Expansion Factor (Bg), Solution Gas (Rs), Gas Actual-Rate
- * Residuals (point-by-point), and Bo Residual Distribution.
+ * Residuals (point-by-point), and Bo Residual Distribution. All charts respect
+ * the active unit system (Field / Mixed / SI).
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -21,6 +22,7 @@ import {
 import type { DerivedRow } from "../../lib/pvt";
 import { CHART, TOOLTIP_STYLE } from "../../lib/theme";
 import { downsample, formatTimeLabelForSpan } from "../../lib/downsample";
+import { FT3_TO_M3, SCF_BBL_TO_SM3_SM3 } from "../../lib/units";
 import { useAppData } from "../../context/AppDataContext";
 import { histogram, round, mean, stdDev } from "../../lib/stats";
 import ChartCard from "../ChartCard";
@@ -29,7 +31,12 @@ import { AxisUnitHeader } from "./AxisUnitHeader";
 const numFormatter = (v: unknown): string => (typeof v === "number" ? String(round(v, 4)) : String(v ?? ""));
 
 export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux } = useAppData();
+  const { aux, unitSystem } = useAppData();
+  const isSi = unitSystem === "si";
+  const gorFactor = isSi ? SCF_BBL_TO_SM3_SM3 : 1;
+  const gorUnit = isSi ? "Sm³/Sm³" : "scf/bbl";
+  const labGorDisp = round(aux.labGorScfBbl * gorFactor, 2);
+
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
@@ -39,10 +46,10 @@ export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data 
       downsample(data, 300).map((d) => ({
         t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
         bg: d.bgModel,
-        rs: d.rsModel,
-        gorMeasured: d.row.gor,
+        rs: round(d.rsModel * gorFactor, 3),
+        gorMeasured: round(d.row.gor * gorFactor, 3),
       })),
-    [data, spanMin]
+    [data, spanMin, gorFactor]
   );
   return (
     <ChartCard
@@ -68,18 +75,18 @@ export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data 
             fontSize={11.5}
             tickMargin={5}
             width={70}
-            label={<AxisUnitHeader text="Rs/GOR (scf/bbl)" color={CHART.water} align="right" />}
+            label={<AxisUnitHeader text={`Rs/GOR (${gorUnit})`} color={CHART.water} align="right" />}
           />
           <Tooltip contentStyle={TOOLTIP_STYLE} formatter={numFormatter} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
           {aux.labGorScfBbl > 0 && (
             <ReferenceLine
               yAxisId="rs"
-              y={aux.labGorScfBbl}
+              y={labGorDisp}
               stroke={CHART.oil}
               strokeDasharray="5 3"
               ifOverflow="extendDomain"
-              label={{ value: `Lab GOR (${aux.labGorScfBbl})`, fill: CHART.oil, fontSize: 11, position: "insideTopRight" }}
+              label={{ value: `Lab GOR (${labGorDisp})`, fill: CHART.oil, fontSize: 11, position: "insideTopRight" }}
             />
           )}
           <Line
@@ -98,7 +105,7 @@ export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data 
             yAxisId="rs"
             type="monotone"
             dataKey="rs"
-            name="Model Rs (scf/bbl)"
+            name={`Model Rs (${gorUnit})`}
             stroke={CHART.teal}
             strokeWidth={0}
             legendType="circle"
@@ -110,7 +117,7 @@ export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data 
             yAxisId="rs"
             type="monotone"
             dataKey="gorMeasured"
-            name="Measured GOR (scf/bbl)"
+            name={`Measured GOR (${gorUnit})`}
             stroke={CHART.water}
             strokeWidth={0}
             legendType="circle"
@@ -125,6 +132,11 @@ export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data 
 };
 
 export const GasResidualChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const { unitSystem } = useAppData();
+  const isSi = unitSystem === "si";
+  const gasFactor = isSi ? FT3_TO_M3 : 1;
+  const gasUnit = isSi ? "m³/d" : "ft³/d";
+
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
@@ -133,9 +145,9 @@ export const GasResidualChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
     () =>
       downsample(data, 300).map((d) => ({
         t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
-        residual: d.gasRateResidual,
+        residual: round(d.gasRateResidual * gasFactor, 2),
       })),
-    [data, spanMin]
+    [data, spanMin, gasFactor]
   );
   return (
     <ChartCard
@@ -151,7 +163,7 @@ export const GasResidualChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
             fontSize={11.5}
             tickMargin={5}
             width={64}
-            label={<AxisUnitHeader text="ft³/d" color={CHART.axis} align="left" />}
+            label={<AxisUnitHeader text={gasUnit} color={CHART.axis} align="left" />}
           />
           <Tooltip contentStyle={TOOLTIP_STYLE} formatter={numFormatter} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
@@ -159,7 +171,7 @@ export const GasResidualChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
           <Line
             type="monotone"
             dataKey="residual"
-            name="Gas rate residual (ft³/d)"
+            name={`Gas rate residual (${gasUnit})`}
             stroke={CHART.danger}
             strokeWidth={0}
             legendType="circle"

@@ -23,17 +23,27 @@ export function rollingAverage(values: number[], endIndex: number, window: numbe
   return mean(values.slice(start, endIndex + 1));
 }
 
+/** Pairwise finite-safe Pearson correlation coefficient. */
 export function pearsonCorrelation(x: number[], y: number[]): number {
   const n = Math.min(x.length, y.length);
   if (n < 2) return 0;
-  const mx = mean(x.slice(0, n));
-  const my = mean(y.slice(0, n));
+  const px: number[] = [];
+  const py: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (Number.isFinite(x[i]) && Number.isFinite(y[i])) {
+      px.push(x[i]);
+      py.push(y[i]);
+    }
+  }
+  if (px.length < 2) return 0;
+  const mx = mean(px);
+  const my = mean(py);
   let num = 0;
   let dx2 = 0;
   let dy2 = 0;
-  for (let i = 0; i < n; i++) {
-    const dx = x[i] - mx;
-    const dy = y[i] - my;
+  for (let i = 0; i < px.length; i++) {
+    const dx = px[i] - mx;
+    const dy = py[i] - my;
     num += dx * dy;
     dx2 += dx * dx;
     dy2 += dy * dy;
