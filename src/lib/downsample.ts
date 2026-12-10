@@ -1,5 +1,7 @@
 /**
- * Simple index-stride downsampling to keep chart rendering fast on large datasets.
+ * Index-stride downsampling, adaptive time-bucket bar aggregation, and
+ * timestamp-anchored brush-index resolution for persistent live time locking.
+ *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 export function downsample<T>(arr: T[], maxPoints = 400): T[] {
@@ -8,6 +10,86 @@ export function downsample<T>(arr: T[], maxPoints = 400): T[] {
   const out: T[] = [];
   for (let i = 0; i < arr.length; i += stride) out.push(arr[i]);
   return out;
+}
+
+export interface TimeSeriesBarPoint {
+  tsMs: number;
+  t: string;
+  oil: number;
+  water: number;
+  gas: number;
+}
+
+/**
+ * Aggregates high-volume time-series bar points into <= maxBuckets uniform bins
+ * so bars never collapse into unreadable 1px vertical hairlines.
+ */
+export function aggregateTimeBuckets(
+  points: TimeSeriesBarPoint[],
+  maxBuckets = 48
+): TimeSeriesBarPoint[] {
+  if (points.length <= maxBuckets) return points;
+  const bucketSize = Math.ceil(points.length / maxBuckets);
+  const out: TimeSeriesBarPoint[] = [];
+  for (let i = 0; i < points.length; i += bucketSize) {
+    const slice = points.slice(i, i + bucketSize);
+    const n = slice.length;
+    if (n === 0) continue;
+    const mid = slice[Math.floor(n / 2)];
+    let oilSum = 0;
+    let waterSum = 0;
+    let gasSum = 0;
+    for (const p of slice) {
+      oilSum += p.oil;
+      waterSum += p.water;
+      gasSum += p.gas;
+    }
+    out.push({
+      tsMs: mid.tsMs,
+      t: mid.t,
+      oil: Number((oilSum / n).toFixed(2)),
+      water: Number((waterSum / n).toFixed(2)),
+      gas: Number((gasSum / n).toFixed(2)),
+    });
+  }
+  return out;
+}
+
+/**
+ * Maps a persisted [startMs, endMs] timestamp restriction back to valid
+ * [startIndex, endIndex] positions whenever new live data arrives, preventing
+ * Recharts Brush from resetting on 30-second live polls.
+ */
+export function resolveBrushIndicesByTimestamp(
+  timestampsMs: number[],
+  range: { startMs: number; endMs: number } | null
+): { startIndex: number; endIndex: number } {
+  const n = timestampsMs.length;
+  if (n === 0) return { startIndex: 0, endIndex: 0 };
+  if (!range) return { startIndex: 0, endIndex: n - 1 };
+
+  let startIndex = 0;
+  for (let i = 0; i < n; i++) {
+    if (timestampsMs[i] >= range.startMs) {
+      startIndex = i;
+      break;
+    }
+    startIndex = i;
+  }
+
+  let endIndex = n - 1;
+  for (let i = n - 1; i >= 0; i--) {
+    if (timestampsMs[i] <= range.endMs) {
+      endIndex = i;
+      break;
+    }
+    endIndex = i;
+  }
+
+  if (endIndex < startIndex) {
+    endIndex = Math.min(n - 1, startIndex + 1);
+  }
+  return { startIndex, endIndex };
 }
 
 export function formatTimeLabel(d: Date): string {

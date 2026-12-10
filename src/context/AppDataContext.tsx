@@ -1,7 +1,8 @@
 /**
- * Global application state: dataset, time-window filtering, unit system,
- * theme mode (Engineering Light Gray / Control-Room Charcoal), live presets,
- * meter health diagnostics, and derived-row memoization.
+ * Global application state: dataset, time-window filtering, persistent
+ * timestamp-anchored brush range lock, unit system, theme mode (Engineering
+ * Light Gray / Control-Room Charcoal), live presets, meter health diagnostics,
+ * and derived-row memoization.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -23,6 +24,11 @@ import {
 
 export type ThemeMode = "light" | "dark";
 
+export interface BrushTimeRangeMs {
+  startMs: number;
+  endMs: number;
+}
+
 interface AppDataContextValue {
   rows: MpfmRow[];
   filteredRows: MpfmRow[];
@@ -39,6 +45,9 @@ interface AppDataContextValue {
   toggleThemeMode: () => void;
   timeWindowMinutes: TimeWindowMinutes;
   setTimeWindowMinutes: (w: TimeWindowMinutes) => void;
+  brushRangeMs: BrushTimeRangeMs | null;
+  setBrushRangeMs: (range: BrushTimeRangeMs | null) => void;
+  clearBrushRange: () => void;
   autoRefreshEnabled: boolean;
   setAutoRefreshEnabled: (enabled: boolean) => void;
   lastRefreshedAt: Date | null;
@@ -62,7 +71,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [aux, setAuxState] = useState<AuxParams>(defaultAuxParams);
   const [unitSystem, setUnitSystem] = useState<UnitSystem>("oilfield");
   const [themeMode, setThemeMode] = useState<ThemeMode>("light");
-  const [timeWindowMinutes, setTimeWindowMinutes] = useState<TimeWindowMinutes>(null);
+  const [timeWindowMinutes, setTimeWindowMinutesState] = useState<TimeWindowMinutes>(null);
+  const [brushRangeMs, setBrushRangeMs] = useState<BrushTimeRangeMs | null>(null);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState<boolean>(true);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -87,6 +97,16 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const resetAux = useCallback(() => setAuxState(defaultAuxParams), []);
 
+  /** Changing the top-bar quick time window intentionally clears any custom brush lock. */
+  const setTimeWindowMinutes = useCallback((w: TimeWindowMinutes) => {
+    setTimeWindowMinutesState(w);
+    setBrushRangeMs(null);
+  }, []);
+
+  const clearBrushRange = useCallback(() => {
+    setBrushRangeMs(null);
+  }, []);
+
   const addPreset = useCallback((name: string, sheetId: string) => {
     setPresets(saveCustomPreset(name, sheetId));
   }, []);
@@ -102,6 +122,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const result = loadSampleDataset();
       setRows(result.rows);
       setMeta(result.meta);
+      setBrushRangeMs(null);
       setLastRefreshedAt(new Date());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -117,6 +138,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const result = await loadExcelFile(file);
       setRows(result.rows);
       setMeta(result.meta);
+      setBrushRangeMs(null);
       setLastRefreshedAt(new Date());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -131,7 +153,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const result = await loadGoogleSheet(url);
       setRows(result.rows);
-      setMeta(result.meta);
+      setMeta((prev) => {
+        // Only clear custom brush lock if switching to a different sheet URL.
+        if (prev?.label && prev.label !== result.meta.label) {
+          setBrushRangeMs(null);
+        }
+        return result.meta;
+      });
       setLastRefreshedAt(new Date());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -165,6 +193,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isPollingRef.current = true;
         const result = await loadGoogleSheet(url, activeController.signal);
         if (cancelled) return;
+        // Preserve active timeWindowMinutes and brushRangeMs across live updates!
         setRows(result.rows);
         setMeta(result.meta);
         setLastRefreshedAt(new Date());
@@ -201,11 +230,37 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const value: AppDataContextValue = {
-    rows, filteredRows, derived, filteredDerived, diagnostics, meta, aux,
-    setAux, resetAux, unitSystem, setUnitSystem, themeMode, toggleThemeMode,
-    timeWindowMinutes, setTimeWindowMinutes, autoRefreshEnabled, setAutoRefreshEnabled,
-    lastRefreshedAt, refreshNow, isLoading, error, presets, addPreset, deletePreset,
-    connectDefaultLiveSheet, loadSample, loadExcel, loadGoogleSheetUrl,
+    rows,
+    filteredRows,
+    derived,
+    filteredDerived,
+    diagnostics,
+    meta,
+    aux,
+    setAux,
+    resetAux,
+    unitSystem,
+    setUnitSystem,
+    themeMode,
+    toggleThemeMode,
+    timeWindowMinutes,
+    setTimeWindowMinutes,
+    brushRangeMs,
+    setBrushRangeMs,
+    clearBrushRange,
+    autoRefreshEnabled,
+    setAutoRefreshEnabled,
+    lastRefreshedAt,
+    refreshNow,
+    isLoading,
+    error,
+    presets,
+    addPreset,
+    deletePreset,
+    connectDefaultLiveSheet,
+    loadSample,
+    loadExcel,
+    loadGoogleSheetUrl,
   };
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

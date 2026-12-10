@@ -1,5 +1,8 @@
 /**
- * Precision 2x5 Engineering Readout Tiles.
+ * Precision 2x5 Engineering Readout Tiles:
+ * Displays Current (10m) vs. Flow/Time-Weighted Total Average, averaging basis,
+ * delta %, and rolling COV (%) with crisp, legible engineering units.
+ *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import React from "react";
@@ -15,9 +18,15 @@ function formatValue(v: number): string {
 }
 
 const PHASE_ACCENT: Record<string, string> = {
-  oil: "border-t-[#1b7f4c]", gas: "border-t-[#c83232]", water: "border-t-[#1d5fa7]",
-  liquid: "border-t-[#0f766e]", watercut: "border-t-[#1d5fa7]", gvf: "border-t-[#b45309]",
-  gor: "border-t-[#c83232]", pressure: "border-t-[#334e68]", temperature: "border-t-[#616e7c]",
+  oil: "border-t-[#1b7f4c]",
+  gas: "border-t-[#c83232]",
+  water: "border-t-[#1d5fa7]",
+  liquid: "border-t-[#0f766e]",
+  watercut: "border-t-[#1d5fa7]",
+  gvf: "border-t-[#b45309]",
+  gor: "border-t-[#c83232]",
+  pressure: "border-t-[#334e68]",
+  temperature: "border-t-[#616e7c]",
   cumOil: "border-t-[#1b7f4c]",
 };
 
@@ -42,31 +51,64 @@ export const KpiSection: React.FC = () => {
         const isIntegrated = k.basis === "Integrated";
 
         return (
-          <div key={k.key} className={`rounded-sm border border-[#cbd2d9] border-t-2 ${topBorder} bg-white p-3 dark:border-slate-700 dark:bg-[#222933]`}>
+          <div
+            key={k.key}
+            className={`rounded-sm border border-[#cbd2d9] border-t-2 ${topBorder} bg-white p-3 dark:border-slate-700 dark:bg-[#222933]`}
+          >
             <div className="flex items-center justify-between gap-1">
-              <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-[#52606d] dark:text-slate-400">{k.label}</p>
-              <span className="shrink-0 rounded-[2px] bg-[#eef2f6] px-1 py-0.5 font-mono text-[9px] font-medium text-[#52606d] dark:bg-slate-700 dark:text-slate-300">{k.basis}</span>
+              <p className="truncate text-[11px] font-bold uppercase tracking-wider text-[#334e68] dark:text-slate-300">
+                {k.label}
+              </p>
+              <span className="shrink-0 rounded-[2px] bg-[#eef2f6] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#52606d] dark:bg-slate-700 dark:text-slate-300">
+                {k.basis}
+              </span>
             </div>
-            <div className="mt-1.5 flex items-baseline gap-1">
-              <span className="font-mono text-xl font-bold tabular-nums text-[#102a43] dark:text-slate-100">{formatValue(isIntegrated ? k.total : k.current)}</span>
-              <span className="font-mono text-[10px] text-[#52606d] dark:text-slate-400">{k.unit}</span>
+
+            <div className="mt-1.5 flex items-baseline gap-1.5">
+              <span className="font-mono text-xl font-bold tabular-nums text-[#102a43] dark:text-slate-100">
+                {formatValue(isIntegrated ? k.total : k.current)}
+              </span>
+              <span className="font-mono text-[12px] font-semibold text-[#334e68] dark:text-slate-300">
+                {k.unit}
+              </span>
             </div>
-            <p className="text-[10px] text-[#616e7c] dark:text-slate-400">{isIntegrated ? "Selected window total" : "Current 10m state"}</p>
+
+            <p className="text-[11px] text-[#616e7c] dark:text-slate-400">
+              {isIntegrated ? "Selected window total" : "Current 10m state"}
+            </p>
+
             <div className="mt-2 flex items-center justify-between border-t border-[#e4e7ec] pt-1.5 dark:border-slate-700">
               <div className="min-w-0">
-                <p className="text-[9px] uppercase tracking-wide text-[#616e7c] dark:text-slate-400">{isIntegrated ? "Last 10m" : "Window Avg"}</p>
+                <p className="text-[10px] uppercase tracking-wide text-[#616e7c] dark:text-slate-400">
+                  {isIntegrated ? "Last 10m" : "Window Avg"}
+                </p>
                 <p className="truncate font-mono text-xs font-semibold tabular-nums text-[#334e68] dark:text-slate-200">
-                  {formatValue(isIntegrated ? k.current : k.total)} <span className="text-[9px] font-normal text-[#616e7c] dark:text-slate-400">{k.unit}</span>
+                  {formatValue(isIntegrated ? k.current : k.total)}{" "}
+                  <span className="text-[11px] font-medium text-[#52606d] dark:text-slate-400">{k.unit}</span>
                 </p>
               </div>
+
               <div className="flex flex-col items-end gap-0.5">
                 {!isIntegrated && (
-                  <span className={`flex items-center gap-0.5 font-mono text-[10px] font-semibold ${isUp ? "text-[#15803d] dark:text-emerald-400" : isDown ? "text-[#b91c1c] dark:text-red-400" : "text-[#616e7c] dark:text-slate-400"}`}>
-                    {isUp ? <TrendingUp size={10} /> : isDown ? <TrendingDown size={10} /> : <Minus size={10} />}
+                  <span
+                    className={`flex items-center gap-0.5 font-mono text-[11px] font-semibold ${
+                      isUp
+                        ? "text-[#15803d] dark:text-emerald-400"
+                        : isDown
+                        ? "text-[#b91c1c] dark:text-red-400"
+                        : "text-[#616e7c] dark:text-slate-400"
+                    }`}
+                  >
+                    {isUp ? <TrendingUp size={11} /> : isDown ? <TrendingDown size={11} /> : <Minus size={11} />}
                     {round(Math.abs(k.deltaPct), 1)}%
                   </span>
                 )}
-                <span className="font-mono text-[9px] text-[#616e7c] dark:text-slate-400" title="Rolling Coefficient of Variation (sigma / mean)">COV {round(k.covPct, 1)}%</span>
+                <span
+                  className="font-mono text-[10px] text-[#616e7c] dark:text-slate-400"
+                  title="Rolling Coefficient of Variation (sigma / mean)"
+                >
+                  COV {round(k.covPct, 1)}%
+                </span>
               </div>
             </div>
           </div>
