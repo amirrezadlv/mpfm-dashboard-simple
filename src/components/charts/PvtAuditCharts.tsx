@@ -1,7 +1,9 @@
 /**
- * PVT audit charts (v4.4.1): Gas Expansion Factor (Bg) & Solution Gas (Rs) vs External Lab GOR,
- * Gas Actual-Rate Residuals, API MPMS Ch. 20.3 Act-vs-Std Mass-Balance Closure, and Bo Residual
- * Distribution with External Lab Bo deviation callout.
+ * PVT audit charts (v4.5):
+ * 1. API MPMS Ch. 20.3 Act-vs-Std Mass-Balance Closure (physical conservation law)
+ * 2. External Lab vs Meter Benchmark (API->rho_o, Salinity->rho_w, BS&W, Lab GOR, Lab Bo + sample age)
+ * 3. Gas Expansion Factor (Bg) & Solution Gas (Rs) vs External Lab GOR + GOR < Rs violation check
+ * 4. Optional EOS/Config Parity Residuals (Gas Actual-Rate Residuals & Bo Residual Distribution)
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -12,6 +14,7 @@ import {
   Line,
   Bar,
   BarChart,
+  Cell,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -20,7 +23,7 @@ import {
   ReferenceLine,
   ReferenceArea,
 } from "recharts";
-import type { DerivedRow } from "../../lib/pvt";
+import { computeLabBenchmark, type DerivedRow } from "../../lib/pvt";
 import { CHART, TOOLTIP_STYLE } from "../../lib/theme";
 import { downsample, formatTimeLabelForSpan } from "../../lib/downsample";
 import { FT3_TO_M3, SCF_BBL_TO_SM3_SM3 } from "../../lib/units";
@@ -30,6 +33,75 @@ import ChartCard from "../ChartCard";
 import { AxisUnitHeader } from "./AxisUnitHeader";
 
 const numFormatter = (v: unknown): string => (typeof v === "number" ? String(round(v, 4)) : String(v ?? ""));
+
+export const ExternalLabBenchmarkChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const { aux } = useAppData();
+  const bench = useMemo(() => computeLabBenchmark(data, aux), [data, aux]);
+  const chartData = useMemo(
+    () =>
+      bench.metrics.map((m) => ({
+        name: m.label,
+        devPct: round(m.devPct, 2),
+        absDev: Math.abs(round(m.devPct, 2)),
+        meterAvg: round(m.meterAvg, 3),
+        labRef: round(m.labRef, 3),
+        unit: m.unit,
+      })),
+    [bench.metrics]
+  );
+
+  const ageBadge =
+    bench.sampleAgeDays !== null
+      ? `Lab Sample: ${aux.labSampleDate} (${bench.sampleAgeDays}d old${bench.isSampleStale ? " · ⚠ Stale >90d" : ""})`
+      : "No lab sample date set";
+
+  return (
+    <ChartCard
+      title="External Lab vs Meter Benchmark"
+      subtitle={`[EXTERNAL QC] Meter avg vs Lab API/Salinity/BS&W/GOR/Bo · ${ageBadge}`}
+    >
+      {chartData.length === 0 ? (
+        <div className="flex h-[295px] items-center justify-center text-xs text-[#52606d] dark:text-slate-400">
+          Enter Laboratory Test Data in Setup to benchmark meter outputs.
+        </div>
+      ) : (
+        <ResponsiveContainer width="100%" height={295}>
+          <BarChart data={chartData} layout="vertical" margin={{ top: 18, right: 24, left: 10, bottom: 8 }}>
+            <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} horizontal={false} />
+            <XAxis
+              type="number"
+              stroke={CHART.axis}
+              fontSize={11}
+              domain={[(min: number) => Math.min(-10, Math.floor(min - 2)), (max: number) => Math.max(10, Math.ceil(max + 2))]}
+              tickFormatter={(v: number) => `${v}%`}
+            />
+            <YAxis type="category" dataKey="name" stroke={CHART.axis} fontSize={11} width={142} />
+            <Tooltip
+              contentStyle={TOOLTIP_STYLE}
+              formatter={(v: unknown, _name: unknown, item: { payload?: { meterAvg: number; labRef: number; unit: string } }) => {
+                const p = item?.payload;
+                return p
+                  ? [`${numFormatter(v)}% (Meter ${p.meterAvg} vs Lab ${p.labRef} ${p.unit})`, "Deviation"]
+                  : `${numFormatter(v)}%`;
+              }}
+            />
+            <ReferenceLine x={0} stroke={CHART.axis} strokeWidth={1.2} />
+            <ReferenceLine x={5} stroke={CHART.danger} strokeDasharray="4 3" />
+            <ReferenceLine x={-5} stroke={CHART.danger} strokeDasharray="4 3" />
+            <Bar dataKey="devPct" name="Meter vs Lab Deviation (%)" radius={[0, 3, 3, 0]} maxBarSize={22}>
+              {chartData.map((entry, idx) => (
+                <Cell
+                  key={idx}
+                  fill={entry.absDev > 5 ? CHART.danger : entry.absDev > 2.5 ? CHART.accent : CHART.oil}
+                />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      )}
+    </ChartCard>
+  );
+};
 
 export const GasExpansionAndRsChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
   const { aux, unitSystem } = useAppData();
@@ -155,7 +227,7 @@ export const GasResidualChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
   return (
     <ChartCard
       title="Gas Actual-Rate Residuals"
-      subtitle={`[CONFIG PARITY / EOS CHECK] Act. Gas − ${basisLabel} (requires independent Aux PVT to detect well PVT error)`}
+      subtitle={`[EOS BENCHMARK / CONFIG PARITY] Act. Gas − ${basisLabel} (requires independent Aux EOS in Setup)`}
     >
       <ResponsiveContainer width="100%" height={295}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 12, bottom: 4 }}>
@@ -261,7 +333,7 @@ export const BoResidualHistogram: React.FC<{ data: DerivedRow[] }> = ({ data }) 
   return (
     <ChartCard
       title="Bo Residual Distribution"
-      subtitle={`[CONFIG PARITY + LAB ANCHOR] Meter Bo (avg ${avgBoMeasured}) vs Aux Bo (mean ${m}, σ=${sd})${labSuffix}`}
+      subtitle={`[EOS BENCHMARK + LAB ANCHOR] Meter Bo (avg ${avgBoMeasured}) vs Aux Bo (mean ${m}, σ=${sd})${labSuffix}`}
     >
       <ResponsiveContainer width="100%" height={295}>
         <BarChart data={bins} margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>

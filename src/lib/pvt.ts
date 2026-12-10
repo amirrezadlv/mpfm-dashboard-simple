@@ -1,5 +1,5 @@
 /**
- * Black-oil PVT engine & multiphase flow physics for the MPFM dashboard.
+ * Black-oil PVT engine, external lab-anchor conversions & multiphase flow physics (v4.5).
  *
  * Conversion factors are modeled as bilinear functions of line temperature T (deg C)
  * and line pressure P (bar(a)):
@@ -17,6 +17,7 @@
  */
 
 import type { AuxParams, MpfmRow } from "../types";
+import { mean } from "./stats";
 
 export function computeBo(t: number, p: number, aux: AuxParams): number {
   const raw = aux.boA0 + aux.boA1 * t + (aux.boB0 + aux.boB1 * t) * p;
@@ -39,6 +40,20 @@ export function computeBg(t: number, p: number, aux: AuxParams): number {
   const tScK = Math.max(1, aux.tSc + 273.15);
   if (p <= 0) return 0;
   return (z * tK * aux.pSc) / (p * tScK);
+}
+
+/** Converts standard API oil gravity (at 60 F / 15.56 C) to density in kg/m3. */
+export function apiGravityToDensityKgM3(apiGravity: number): number | null {
+  if (!Number.isFinite(apiGravity) || apiGravity <= 0) return null;
+  const sg = 141.5 / (apiGravity + 131.5);
+  return sg * 999.016;
+}
+
+/** Estimates formation brine density (kg/m3 at 15 C) from NaCl salinity in ppm. */
+export function salinityPpmToBrineDensityKgM3(salinityPpm: number): number | null {
+  if (!Number.isFinite(salinityPpm) || salinityPpm < 0) return null;
+  const wtPct = Math.min(30, salinityPpm / 10000);
+  return 999.0 + 7.2 * wtPct;
 }
 
 /** Homogeneous mixture density from in-situ phase fractions and densities. */
@@ -241,4 +256,113 @@ export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
     massBalanceErrorPct,
     gorBelowRsFlag,
   };
+}
+
+export interface LabBenchmarkMetric {
+  id: "oil_density" | "water_density" | "bsw" | "gor" | "bo";
+  label: string;
+  unit: string;
+  meterAvg: number;
+  labRef: number;
+  devPct: number;
+}
+
+export interface LabBenchmarkSummary {
+  sampleAgeDays: number | null;
+  isSampleStale: boolean;
+  metrics: LabBenchmarkMetric[];
+}
+
+/**
+ * Compares MPFM window averages directly against external laboratory anchors
+ * (Lab API -> oil density, Lab salinity -> brine density, Lab BS&W, Lab GOR, Lab Bo).
+ */
+export function computeLabBenchmark(
+  derived: DerivedRow[],
+  aux: AuxParams,
+  nowMs: number = Date.now()
+): LabBenchmarkSummary {
+  let sampleAgeDays: number | null = null;
+  if (aux.labSampleDate) {
+    const parsedMs = Date.parse(aux.labSampleDate);
+    if (Number.isFinite(parsedMs)) {
+      sampleAgeDays = Math.max(0, Math.floor((nowMs - parsedMs) / 86_400_000));
+    }
+  }
+  const isSampleStale = sampleAgeDays !== null && sampleAgeDays > 90;
+
+  if (derived.length === 0) {
+    return { sampleAgeDays, isSampleStale, metrics: [] };
+  }
+
+  const metrics: LabBenchmarkMetric[] = [];
+  const labRhoOil = apiGravityToDensityKgM3(aux.labApiGravity);
+  const meterOilDens = derived.map((d) => d.row.oilDensity).filter((v) => v > 0);
+  if (labRhoOil !== null && meterOilDens.length > 0) {
+    const avg = mean(meterOilDens);
+    metrics.push({
+      id: "oil_density",
+      label: "Oil Density (vs API)",
+      unit: "kg/m³",
+      meterAvg: avg,
+      labRef: labRhoOil,
+      devPct: ((avg - labRhoOil) / labRhoOil) * 100,
+    });
+  }
+
+  const labRhoWater = salinityPpmToBrineDensityKgM3(aux.labWaterSalinityPpm);
+  const meterWatDens = derived.map((d) => d.row.waterDensity).filter((v) => v > 0);
+  if (labRhoWater !== null && meterWatDens.length > 0) {
+    const avg = mean(meterWatDens);
+    metrics.push({
+      id: "water_density",
+      label: "Water Density (vs Sal.)",
+      unit: "kg/m³",
+      meterAvg: avg,
+      labRef: labRhoWater,
+      devPct: ((avg - labRhoWater) / labRhoWater) * 100,
+    });
+  }
+
+  if (aux.labBswPercent >= 0) {
+    const avgWc = mean(derived.map((d) => d.row.stdWatercut));
+    const devPct =
+      aux.labBswPercent > 0.1
+        ? ((avgWc - aux.labBswPercent) / aux.labBswPercent) * 100
+        : avgWc - aux.labBswPercent;
+    metrics.push({
+      id: "bsw",
+      label: "Watercut (vs BS&W)",
+      unit: "%",
+      meterAvg: avgWc,
+      labRef: aux.labBswPercent,
+      devPct,
+    });
+  }
+
+  if (aux.labGorScfBbl > 0) {
+    const avgGor = mean(derived.map((d) => d.row.gor));
+    metrics.push({
+      id: "gor",
+      label: "GOR (vs Lab)",
+      unit: "scf/bbl",
+      meterAvg: avgGor,
+      labRef: aux.labGorScfBbl,
+      devPct: ((avgGor - aux.labGorScfBbl) / aux.labGorScfBbl) * 100,
+    });
+  }
+
+  if (aux.labBoRb > 0) {
+    const avgBo = mean(derived.map((d) => d.boMeasured));
+    metrics.push({
+      id: "bo",
+      label: "Oil FVF Bo (vs Lab)",
+      unit: "rb/stb",
+      meterAvg: avgBo,
+      labRef: aux.labBoRb,
+      devPct: ((avgBo - aux.labBoRb) / aux.labBoRb) * 100,
+    });
+  }
+
+  return { sampleAgeDays, isSampleStale, metrics };
 }

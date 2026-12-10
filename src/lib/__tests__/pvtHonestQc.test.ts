@@ -1,9 +1,9 @@
 /**
- * Honest Physics & External QC Upgrade Tests (v4.4 / v4.4.1 — TDD RED -> GREEN).
+ * Honest Physics & External QC Upgrade Tests (v4.4 / v4.5 — TDD RED -> GREEN).
  * Verifies Roxar 2600MV defaults, total-std gas basis, API MPMS Ch. 20.3
  * Act-vs-Std mass-balance closure, partial-null mass channel symmetry,
  * GOR < Rs physical violation flag & diagnostic escalation, CSV export parity,
- * and 7-gate diagnostic scope tagging.
+ * external lab-anchor conversions (API, salinity, sample age), and 7-gate scope tagging.
  */
 import { describe, expect, it } from "vitest";
 import { computeDerivedRow } from "../pvt";
@@ -200,5 +200,47 @@ describe("v4.4 Honest Physics & External QC Upgrade", () => {
     const gorFlagIdx = headers.indexOf("GOR_Below_Rs_Flag");
     expect(Number(values[errIdx])).toBeCloseTo(5.0, 2);
     expect(values[gorFlagIdx]).toBe("TRUE");
+  });
+});
+
+describe("v4.5 External Lab-Anchor Engine (API, Salinity, Sample Age & Benchmark)", () => {
+  it("converts Lab API gravity and brine salinity (ppm) to standard densities", async () => {
+    const pvt = await import("../pvt");
+    const rhoOil275 = pvt.apiGravityToDensityKgM3(27.5);
+    expect(rhoOil275).toBeCloseTo(889.06, 1);
+    expect(pvt.apiGravityToDensityKgM3(0)).toBeNull();
+
+    const rhoFresh = pvt.salinityPpmToBrineDensityKgM3(0);
+    const rhoBrine = pvt.salinityPpmToBrineDensityKgM3(65000);
+    expect(rhoFresh).toBeCloseTo(999.0, 1);
+    expect(rhoBrine).toBeGreaterThan(1040);
+    expect(rhoBrine).toBeLessThan(1060);
+  });
+
+  it("computes external lab benchmark deviations and flags stale lab samples (> 90 days)", async () => {
+    const pvt = await import("../pvt");
+    const rows = Array.from({ length: 4 }, (_, i) =>
+      makeRow({
+        idx: i,
+        minutesFromStart: i,
+        oilDensity: 889.06,
+        waterDensity: 1045.8,
+        stdWatercut: 0.3,
+        gor: 24,
+        stdOil: 1000,
+        actOil: 1050, // boMeasured = 1.05
+      })
+    );
+    const derived = rows.map((r) => computeDerivedRow(r, defaultAuxParams));
+    const auxWithOldLab = { ...defaultAuxParams, labSampleDate: "2026-01-01" };
+    const nowMs = new Date("2026-12-10T12:00:00Z").getTime();
+
+    const bench = pvt.computeLabBenchmark(derived, auxWithOldLab, nowMs);
+    expect(bench.sampleAgeDays).toBeGreaterThan(300);
+    expect(bench.isSampleStale).toBe(true);
+    expect(bench.metrics.find((m: { id: string }) => m.id === "oil_density")?.devPct).toBeCloseTo(0, 1);
+    expect(bench.metrics.find((m: { id: string }) => m.id === "gor")?.devPct).toBeCloseTo(0, 1);
+    expect(bench.metrics.find((m: { id: string }) => m.id === "bo")?.devPct).toBeCloseTo(0, 1);
+    expect(bench.metrics.find((m: { id: string }) => m.id === "bsw")?.devPct).toBeCloseTo(0, 1);
   });
 });
