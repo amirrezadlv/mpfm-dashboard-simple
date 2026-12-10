@@ -88,6 +88,10 @@ export interface DerivedRow {
 const BBL_TO_M3 = 0.158987294928;
 const FT3_TO_M3 = 0.028316846592;
 
+function isFiniteNumber(v: number | null | undefined): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
 export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
   const t = row.temperatureC;
   const p = row.pressureBara;
@@ -170,20 +174,29 @@ export function computeDerivedRow(row: MpfmRow, aux: AuxParams): DerivedRow {
   const actGasImplied = bgModel > 0 ? freeStdGas * bgModel : row.actGas;
   const gasRateResidual = row.actGas - actGasImplied;
 
-  // API MPMS Ch. 20.3 Mass-Balance Closure (Actual line mass vs Standard mass)
-  const hasDirectMass =
-    row.stdOilMass !== null &&
-    row.actOilMass !== null &&
-    Number.isFinite(row.stdOilMass) &&
-    Number.isFinite(row.actOilMass);
+  // API MPMS Ch. 20.3 Mass-Balance Closure (Actual line mass vs Standard mass).
+  // Evaluate direct mass channels symmetrically per phase so an unpaired/null
+  // channel on one side never poisons the mass-balance closure error.
+  const hasOilMassPair = isFiniteNumber(row.stdOilMass) && isFiniteNumber(row.actOilMass);
+  const hasWaterMassPair = isFiniteNumber(row.stdWaterMass) && isFiniteNumber(row.actWaterMass);
+  const hasGasMassPair = isFiniteNumber(row.stdGasMass) && isFiniteNumber(row.actGasMass);
+  const hasAnyDirectMassPair = hasOilMassPair || hasWaterMassPair || hasGasMassPair;
 
-  let totalStdMass: number;
-  let totalActMass: number;
-  if (hasDirectMass) {
-    totalStdMass =
-      (row.stdOilMass ?? 0) + (row.stdWaterMass ?? 0) + (row.stdGasMass ?? 0);
-    totalActMass =
-      (row.actOilMass ?? 0) + (row.actWaterMass ?? 0) + (row.actGasMass ?? 0);
+  let totalStdMass = 0;
+  let totalActMass = 0;
+  if (hasAnyDirectMassPair) {
+    if (hasOilMassPair) {
+      totalStdMass += row.stdOilMass as number;
+      totalActMass += row.actOilMass as number;
+    }
+    if (hasWaterMassPair) {
+      totalStdMass += row.stdWaterMass as number;
+      totalActMass += row.actWaterMass as number;
+    }
+    if (hasGasMassPair) {
+      totalStdMass += row.stdGasMass as number;
+      totalActMass += row.actGasMass as number;
+    }
   } else {
     // Fallback to volumetric rates (m3/d) * phase densities (kg/m3) -> kg/d
     totalStdMass =

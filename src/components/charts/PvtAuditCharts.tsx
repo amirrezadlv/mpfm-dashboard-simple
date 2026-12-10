@@ -1,5 +1,5 @@
 /**
- * PVT audit charts (v4.4): Gas Expansion Factor (Bg) & Solution Gas (Rs) vs External Lab GOR,
+ * PVT audit charts (v4.4.1): Gas Expansion Factor (Bg) & Solution Gas (Rs) vs External Lab GOR,
  * Gas Actual-Rate Residuals, API MPMS Ch. 20.3 Act-vs-Std Mass-Balance Closure, and Bo Residual
  * Distribution with External Lab Bo deviation callout.
  *
@@ -250,14 +250,18 @@ export const BoResidualHistogram: React.FC<{ data: DerivedRow[] }> = ({ data }) 
   const residuals = useMemo(() => data.map((d) => d.boResidual).filter((v) => Number.isFinite(v)), [data]);
   const avgBoMeasured = round(mean(data.map((d) => d.boMeasured)), 4);
   const labBoDevPct =
-    aux.labBoRb > 0 ? round(((avgBoMeasured - aux.labBoRb) / aux.labBoRb) * 100, 2) : 0;
+    aux.labBoRb > 0 ? round(((avgBoMeasured - aux.labBoRb) / aux.labBoRb) * 100, 2) : null;
   const bins = useMemo(() => histogram(residuals, 14).map((b) => ({ label: round(b.center, 3), count: b.count })), [residuals]);
   const m = round(mean(residuals), 4);
   const sd = round(stdDev(residuals), 4);
+  const labSuffix =
+    labBoDevPct !== null
+      ? ` · vs Lab Bo (${aux.labBoRb}): ${labBoDevPct >= 0 ? "+" : ""}${labBoDevPct}%`
+      : "";
   return (
     <ChartCard
       title="Bo Residual Distribution"
-      subtitle={`[CONFIG PARITY + LAB ANCHOR] Meter Bo (avg ${avgBoMeasured}) vs Aux Bo (mean ${m}, σ=${sd}) · vs Lab Bo (${aux.labBoRb}): ${labBoDevPct >= 0 ? "+" : ""}${labBoDevPct}%`}
+      subtitle={`[CONFIG PARITY + LAB ANCHOR] Meter Bo (avg ${avgBoMeasured}) vs Aux Bo (mean ${m}, σ=${sd})${labSuffix}`}
     >
       <ResponsiveContainer width="100%" height={295}>
         <BarChart data={bins} margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>

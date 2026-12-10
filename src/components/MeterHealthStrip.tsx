@@ -1,6 +1,6 @@
 /**
- * Compact 7-Gate Meter Health & Well-Test QC Strip (v4.4).
- * Explicitly badges each check with its validation scope (INTERNAL, SENSOR, PVT/MASS)
+ * Compact 7-Gate Meter Health & Well-Test QC Strip (v4.4.1).
+ * Explicitly badges each check with its validation scope (INTERNAL, SENSOR, API 20.3)
  * so engineers never confuse CSV sanity checks with external PVT validation.
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -67,7 +67,7 @@ export const MeterHealthStrip: React.FC = () => {
               </div>
               <div className="mt-1 flex items-center justify-between gap-1">
                 <span className={`truncate font-mono text-xs font-bold tabular-nums ${st.badge}`}>{chk.valueText}</span>
-                <span className={`shrink-0 rounded-sm border px-1 py-0.2 text-[8.5px] font-semibold tracking-tight ${sc.cls}`}>{sc.text}</span>
+                <span className={`shrink-0 rounded-sm border px-1 py-[1px] text-[8.5px] font-semibold tracking-tight ${sc.cls}`}>{sc.text}</span>
               </div>
             </div>
           );

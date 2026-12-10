@@ -1,12 +1,14 @@
 /**
- * Honest Physics & External QC Upgrade Tests (v4.4 — TDD RED -> GREEN).
+ * Honest Physics & External QC Upgrade Tests (v4.4 / v4.4.1 — TDD RED -> GREEN).
  * Verifies Roxar 2600MV defaults, total-std gas basis, API MPMS Ch. 20.3
- * Act-vs-Std mass-balance closure, GOR < Rs physical violation flag,
+ * Act-vs-Std mass-balance closure, partial-null mass channel symmetry,
+ * GOR < Rs physical violation flag & diagnostic escalation, CSV export parity,
  * and 7-gate diagnostic scope tagging.
  */
 import { describe, expect, it } from "vitest";
 import { computeDerivedRow } from "../pvt";
 import { computeMeterDiagnostics } from "../diagnostics";
+import { exportDerivedRowsToCsv } from "../exportAndFilter";
 import { defaultAuxParams } from "../../data/defaultsAux";
 import type { MpfmRow } from "../../types";
 
@@ -100,6 +102,21 @@ describe("v4.4 Honest Physics & External QC Upgrade", () => {
     expect(d.massBalanceErrorPct).toBeCloseTo(0, 3);
   });
 
+  it("ignores unpaired direct mass channels instead of creating a fake mass-balance error", () => {
+    const partialNullRow = makeRow({
+      stdOilMass: 100,
+      actOilMass: 100,
+      stdWaterMass: 50,
+      actWaterMass: null, // missing actual water mass channel
+      stdGasMass: null,
+      actGasMass: 10, // missing std gas mass channel
+    });
+    const d = computeDerivedRow(partialNullRow, defaultAuxParams);
+    expect(d.totalStdMass).toBeCloseTo(100, 4);
+    expect(d.totalActMass).toBeCloseTo(100, 4);
+    expect(d.massBalanceErrorPct).toBeCloseTo(0, 4);
+  });
+
   it("flags physically impossible Measured GOR < Model Rs", () => {
     const okRow = makeRow({ gor: 500 });
     const badRow = makeRow({ gor: 1, pressureBara: 80, temperatureC: 50 });
@@ -131,5 +148,57 @@ describe("v4.4 Honest Physics & External QC Upgrade", () => {
 
     const wcGate = report.checks.find((c) => c.id === "wc_consistency");
     expect(wcGate?.scope).toBe("INTERNAL");
+  });
+
+  it("escalates PVT_MASS gate to WARN when GOR < Rs physical violation occurs despite balanced mass", () => {
+    const rows = Array.from({ length: 5 }, (_, i) =>
+      makeRow({
+        idx: i,
+        minutesFromStart: i,
+        pressureBara: 80,
+        temperatureC: 50,
+        gor: 1, // < Rs (~20 scf/bbl) -> physical violation
+        stdOilMass: 100,
+        stdWaterMass: 50,
+        stdGasMass: 10,
+        actOilMass: 100,
+        actWaterMass: 50,
+        actGasMass: 10,
+      })
+    );
+    const derived = rows.map((r) => computeDerivedRow(r, defaultAuxParams));
+    const report = computeMeterDiagnostics(rows, derived, defaultAuxParams);
+    const massGate = report.checks.find((c) => c.id === "mass_balance");
+    expect(massGate?.status).toBe("WARN");
+    expect(massGate?.detail).toContain("GOR < Rs");
+  });
+
+  it("exports API 20.3 mass-balance closure and GOR < Rs flag columns to CSV", () => {
+    const row = makeRow({
+      pressureBara: 80,
+      temperatureC: 50,
+      gor: 1,
+      stdOilMass: 100,
+      stdWaterMass: 50,
+      stdGasMass: 10,
+      actOilMass: 108,
+      actWaterMass: 50,
+      actGasMass: 10,
+    });
+    const derived = [computeDerivedRow(row, defaultAuxParams)];
+    const csv = exportDerivedRowsToCsv(derived);
+    const [headerLine, dataLine] = csv.trim().split("\n");
+    const headers = headerLine.split(",");
+    const values = dataLine.split(",");
+
+    expect(headers).toContain("Total_Std_Mass");
+    expect(headers).toContain("Total_Act_Mass");
+    expect(headers).toContain("Mass_Balance_Error_Pct");
+    expect(headers).toContain("GOR_Below_Rs_Flag");
+
+    const errIdx = headers.indexOf("Mass_Balance_Error_Pct");
+    const gorFlagIdx = headers.indexOf("GOR_Below_Rs_Flag");
+    expect(Number(values[errIdx])).toBeCloseTo(5.0, 2);
+    expect(values[gorFlagIdx]).toBe("TRUE");
   });
 });

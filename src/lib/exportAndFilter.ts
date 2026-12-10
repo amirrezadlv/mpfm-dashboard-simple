@@ -1,6 +1,6 @@
 /**
  * Time-window filtering, brush-range filtering, and RFC-4180 CSV export for
- * reconciled + derived MPFM data.
+ * reconciled + derived MPFM data (v4.4.1 with API 20.3 mass-balance & GOR < Rs flags).
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import type { MpfmRow } from "../types";
@@ -66,6 +66,10 @@ export function exportDerivedRowsToCsv(derived: DerivedRow[]): string {
     "Rs_Model_scfbbl",
     "Bg_Model",
     "Gas_Residual_ft3d",
+    "Total_Std_Mass",
+    "Total_Act_Mass",
+    "Mass_Balance_Error_Pct",
+    "GOR_Below_Rs_Flag",
     "Venturi_dP_Measured_mbar",
     "Venturi_dP_Inferred_mbar",
     "Mixture_Velocity_ms",
@@ -95,6 +99,10 @@ export function exportDerivedRowsToCsv(derived: DerivedRow[]): string {
       d.rsModel,
       d.bgModel,
       d.gasRateResidual,
+      d.totalStdMass,
+      d.totalActMass,
+      d.massBalanceErrorPct,
+      d.gorBelowRsFlag ? "TRUE" : "FALSE",
       r.differentialPressure,
       d.ventilDpInferred !== null ? d.ventilDpInferred * 1000 : null,
       d.mixtureVelocity,

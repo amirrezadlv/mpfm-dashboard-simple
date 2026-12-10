@@ -1,7 +1,8 @@
 /**
- * MPFM Extended Log Channel Charts:
+ * MPFM Extended Log Channel Charts (v4.4.1):
  * 1. Cumulative Produced Volumes (Std. Accum. Oil / Water / Gas with trapezoidal fallback)
  * 2. Phase Mass Flowrate Breakdown & Std-vs-Act Total Mass Conservation Check (t/d)
+ *    using symmetric paired totals from DerivedRow (pvt.ts) for 100% parity with API 20.3 QC.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -118,10 +119,8 @@ export const MassBalanceChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
     const ds = downsample(data).map((d) => {
       const oilT = (d.row.stdOilMass ?? 0) / 1000;
       const watT = (d.row.stdWaterMass ?? 0) / 1000;
-      const gasT = (d.row.stdGasMass ?? 0) / 1000;
-      const stdTotT = oilT + watT + gasT;
-      const actTotT =
-        ((d.row.actOilMass ?? 0) + (d.row.actWaterMass ?? 0) + (d.row.actGasMass ?? 0)) / 1000;
+      const stdTotT = d.totalStdMass / 1000;
+      const actTotT = d.totalActMass / 1000;
       return {
         t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
         oilT: Number(oilT.toFixed(2)),

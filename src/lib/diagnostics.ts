@@ -1,9 +1,9 @@
 /**
- * 7-Gate MPFM Meter Health & Well-Test QC Diagnostic Engine (v4.4).
+ * 7-Gate MPFM Meter Health & Well-Test QC Diagnostic Engine (v4.4.1).
  * Evaluates telemetry freshness, API/NFOGM stabilization (COV), WC data integrity,
- * API MPMS Ch. 20.3 Act-vs-Std mass-balance closure, gamma-density GVF slip/closure,
- * Venturi dP health, and impedance phase-inversion proximity — with explicit QC scope
- * tagging (INTERNAL vs SENSOR vs PVT_MASS) to prevent circular self-QC illusions.
+ * API MPMS Ch. 20.3 Act-vs-Std mass-balance closure (+ GOR < Rs physical violation),
+ * gamma-density GVF slip/closure, Venturi dP health, and impedance phase-inversion
+ * proximity — with explicit QC scope tagging (INTERNAL vs SENSOR vs PVT_MASS).
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -126,13 +126,14 @@ export function computeMeterDiagnostics(
     wcDetail = `[INTERNAL] Reported WC differs from Qw/(Qo+Qw) by ${meanWcDiff.toFixed(2)}% (2-5% advisory).`;
   }
 
-  // 4. API MPMS Ch. 20.3 Act-vs-Std Mass Balance (PVT_MASS)
+  // 4. API MPMS Ch. 20.3 Act-vs-Std Mass Balance & Physical GOR >= Rs Check (PVT_MASS)
   const massErrors = recentDerived
     .map((d) => Math.abs(d.massBalanceErrorPct))
     .filter((v) => Number.isFinite(v));
   const meanAbsMassErr = massErrors.length > 0 ? mean(massErrors) : 0;
   const signedMassErr =
     recentDerived.length > 0 ? mean(recentDerived.map((d) => d.massBalanceErrorPct)) : 0;
+  const gorViolationCount = recentDerived.filter((d) => d.gorBelowRsFlag).length;
   let massStatus: CheckStatus = "PASS";
   let massDetail = `[API 20.3] Actual vs Standard total mass closure within ±3.0% (mean ${signedMassErr >= 0 ? "+" : ""}${signedMassErr.toFixed(2)}%).`;
   if (meanAbsMassErr > 5.0) {
@@ -141,6 +142,10 @@ export function computeMeterDiagnostics(
   } else if (meanAbsMassErr > 3.0) {
     massStatus = "WARN";
     massDetail = `[API 20.3] Mean |Act−Std mass| is ${meanAbsMassErr.toFixed(2)}% (3-5% advisory). Check PVT shrinkage and reference densities.`;
+  }
+  if (gorViolationCount > 0) {
+    if (massStatus === "PASS") massStatus = "WARN";
+    massDetail += ` Physical violation: ${gorViolationCount}/${recentDerived.length} recent samples have GOR < Rs (verify Rs correlation or gas metering).`;
   }
 
   // 5. Gamma-Density GVF Slip / Closure (SENSOR — diagnoses slip & gamma, NOT PVT density accuracy)
