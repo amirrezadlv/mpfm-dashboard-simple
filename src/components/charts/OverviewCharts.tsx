@@ -1,7 +1,8 @@
 /**
  * Overview page charts: Production Timeline, GVF vs Watercut, and P-T-dP Process Envelope.
  * Features adaptive bar bucketing for high data volumes, timestamp-locked Brush persistence
- * across live refreshes, and horizontal non-overlapping top-of-axis unit headers.
+ * across live refreshes, horizontal non-overlapping top-of-axis unit headers, and
+ * non-destructive Asmary Causal Engine v2.1.0 dashed overlays when toggled ON.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -26,6 +27,7 @@ import {
   downsample,
   formatTimeLabelForSpan,
   resolveBrushIndicesByTimestamp,
+  type TimeSeriesBarPoint,
 } from "../../lib/downsample";
 import { convertKpiForUnitSystem } from "../../lib/units";
 import { useAppData } from "../../context/AppDataContext";
@@ -33,7 +35,7 @@ import ChartCard from "../ChartCard";
 import { AxisUnitHeader } from "./AxisUnitHeader";
 
 export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem, brushRangeMs, setBrushRangeMs } = useAppData();
+  const { unitSystem, brushRangeMs, setBrushRangeMs, causalEngineEnabled, causalByIdx } = useAppData();
   const [seriesMode, setSeriesMode] = useState<"bars" | "lines">("bars");
 
   const spanMin =
@@ -44,19 +46,27 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
   const gasUnit = convertKpiForUnitSystem("gas", 1, unitSystem).unit;
 
   const { chartData, isBucketed } = useMemo(() => {
-    const rawPoints = data.map((d) => ({
-      tsMs: d.row.timestamp.getTime(),
-      t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
-      oil: Number(convertKpiForUnitSystem("oil", d.row.stdOil, unitSystem).value.toFixed(2)),
-      water: Number(convertKpiForUnitSystem("water", d.row.stdWater, unitSystem).value.toFixed(2)),
-      gas: Number(convertKpiForUnitSystem("gas", d.row.stdGas, unitSystem).value.toFixed(2)),
-    }));
+    const rawPoints: TimeSeriesBarPoint[] = data.map((d) => {
+      const c = causalEngineEnabled ? causalByIdx.get(d.row.idx) : undefined;
+      const pt: TimeSeriesBarPoint = {
+        tsMs: d.row.timestamp.getTime(),
+        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
+        oil: Number(convertKpiForUnitSystem("oil", d.row.stdOil, unitSystem).value.toFixed(2)),
+        water: Number(convertKpiForUnitSystem("water", d.row.stdWater, unitSystem).value.toFixed(2)),
+        gas: Number(convertKpiForUnitSystem("gas", d.row.stdGas, unitSystem).value.toFixed(2)),
+      };
+      if (c) {
+        pt.oilCorr = Number(convertKpiForUnitSystem("oil", c.qoCorrectedSbpd, unitSystem).value.toFixed(2));
+        pt.waterCorr = Number(convertKpiForUnitSystem("water", c.qwCorrectedSbpd, unitSystem).value.toFixed(2));
+      }
+      return pt;
+    });
     if (seriesMode === "bars") {
       const bucketed = aggregateTimeBuckets(rawPoints, 48);
       return { chartData: bucketed, isBucketed: rawPoints.length > 48 };
     }
     return { chartData: downsample(rawPoints, 320), isBucketed: false };
-  }, [data, spanMin, unitSystem, seriesMode]);
+  }, [data, spanMin, unitSystem, seriesMode, causalEngineEnabled, causalByIdx]);
 
   const timestampsMs = useMemo(() => chartData.map((p) => p.tsMs), [chartData]);
   const { startIndex, endIndex } = useMemo(
@@ -90,9 +100,10 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
     <ChartCard
       title="Production Timeline (Standard Conditions)"
       subtitle={
-        seriesMode === "bars"
+        (seriesMode === "bars"
           ? `Std. Oil & Water (${liqUnit}, ${isBucketed ? "time-binned bars" : "bars"}) with Std. Gas (${gasUnit}, line)`
-          : `Std. Oil & Water (${liqUnit}, lines) with Std. Gas (${gasUnit}, line)`
+          : `Std. Oil & Water (${liqUnit}, lines) with Std. Gas (${gasUnit}, line)`) +
+        (causalEngineEnabled ? " · Dashed overlay: Engine v2.1 Corrected Oil & Water" : "")
       }
       actions={
         <div className="flex items-center rounded-sm border border-[#cbd2d9] bg-white p-0.5 text-[11px] dark:border-slate-600 dark:bg-[#262f3a]">
@@ -174,6 +185,32 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
               />
             </>
           )}
+          {causalEngineEnabled && (
+            <>
+              <Line
+                yAxisId="liq"
+                type="monotone"
+                dataKey="oilCorr"
+                name={`Engine v2.1 Oil (${liqUnit})`}
+                stroke={CHART.teal}
+                strokeWidth={2}
+                strokeDasharray="5 3"
+                dot={false}
+                isAnimationActive={false}
+              />
+              <Line
+                yAxisId="liq"
+                type="monotone"
+                dataKey="waterCorr"
+                name={`Engine v2.1 Water (${liqUnit})`}
+                stroke={CHART.purple}
+                strokeWidth={2}
+                strokeDasharray="5 3"
+                dot={false}
+                isAnimationActive={false}
+              />
+            </>
+          )}
           <Brush
             dataKey="t"
             height={20}
@@ -201,25 +238,35 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
 };
 
 export const GvfWatercutChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux } = useAppData();
+  const { aux, causalEngineEnabled, causalByIdx } = useAppData();
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
       : 0;
   const chartData = useMemo(
     () =>
-      downsample(data).map((d) => ({
-        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
-        gvf: Number(d.row.actGVF.toFixed(2)),
-        wc: Number(d.row.stdWatercut.toFixed(2)),
-      })),
-    [data, spanMin]
+      downsample(data).map((d) => {
+        const c = causalEngineEnabled ? causalByIdx.get(d.row.idx) : undefined;
+        return {
+          t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
+          gvf: Number(d.row.actGVF.toFixed(2)),
+          wc: Number(d.row.stdWatercut.toFixed(2)),
+          wcCorr: c ? Number(c.wcCorrectedPct.toFixed(2)) : undefined,
+        };
+      }),
+    [data, spanMin, causalEngineEnabled, causalByIdx]
   );
 
   const showDots = chartData.length <= 45;
 
   return (
-    <ChartCard title="Actual GVF vs Standard Watercut" subtitle="Dual-axis phase fraction stability with wet-gas & lab BS&W limits">
+    <ChartCard
+      title="Actual GVF vs Standard Watercut"
+      subtitle={
+        "Dual-axis phase fraction stability with wet-gas & lab BS&W limits" +
+        (causalEngineEnabled ? " · Dashed overlay: Engine v2.1 Watercut (%)" : "")
+      }
+    >
       <ResponsiveContainer width="100%" height={305}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>
           <CartesianGrid stroke={CHART.grid} strokeDasharray="3 3" vertical={false} />
@@ -283,6 +330,19 @@ export const GvfWatercutChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
             dot={showDots ? { r: 2.5, fill: CHART.water, strokeWidth: 0 } : false}
             activeDot={{ r: 4.5, fill: CHART.water, stroke: "#fff", strokeWidth: 1.5 }}
           />
+          {causalEngineEnabled && (
+            <Line
+              yAxisId="wc"
+              type="monotone"
+              dataKey="wcCorr"
+              name="Engine v2.1 WC (%)"
+              stroke={CHART.purple}
+              strokeWidth={2}
+              strokeDasharray="5 3"
+              dot={false}
+              isAnimationActive={false}
+            />
+          )}
         </ComposedChart>
       </ResponsiveContainer>
     </ChartCard>

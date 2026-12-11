@@ -1,23 +1,21 @@
 /**
- * Auxiliary Input & External Reference Panel - Precision Gray Engineering Workbench (v5.0).
- * Purified to 3 field-practical, non-circular sections:
+ * Auxiliary Input & External Reference Panel - Precision Gray Engineering Workbench (v5.1).
+ * 4 field-practical, non-circular sections:
  * 1. Laboratory Test Data (External Ground-Truth Anchor: API, Salinity, BS&W, GOR, Bo, Date)
  * 2. Venturi & Pipe Geometry (ISO 5167 presets & spool dimensions)
  * 3. Standard Fluid Densities & Operational Thresholds
- *
- * Legacy 12-parameter Black-Oil regression fields were removed from the UI to eliminate
- * circular self-QC confusion when engineers copy meter-configured coefficients.
+ * 4. Causal Engine v2.1.0 Parameters, Formation Switcher & Self-Healing Controls
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import React, { useEffect, useState } from "react";
-import { RotateCcw, Droplets, Gauge, Beaker, RefreshCw } from "lucide-react";
+import { RotateCcw, Droplets, Gauge, Beaker, RefreshCw, Cpu, ShieldCheck, AlertTriangle } from "lucide-react";
 import { useAppData } from "../context/AppDataContext";
 import { VENTURI_PRESETS } from "../data/defaultsAux";
 import { apiGravityToDensityKgM3, salinityPpmToBrineDensityKgM3 } from "../lib/pvt";
-import type { AuxParams } from "../types";
+import type { AuxParams, CausalEngineConfig, CausalFormationMode } from "../types";
 
-interface FieldDef { key: keyof AuxParams; label: string; step?: number; }
+interface FieldDef { key: string; label: string; step?: number; }
 
 const NumberField: React.FC<{ def: FieldDef; value: number | string; onCommit: (v: string) => void }> = ({ def, value, onCommit }) => {
   const isDate = def.key === "labSampleDate";
@@ -61,12 +59,29 @@ const Section: React.FC<{ icon: React.ReactNode; title: string; description: str
       </div>
       {extra}
     </div>
-    <div className="grid grid-cols-2 gap-3 p-3.5 sm:grid-cols-4">{children}</div>
+    <div className="p-3.5">{children}</div>
   </div>
 );
 
+const FORMATION_MODES: { value: CausalFormationMode; label: string }[] = [
+  { value: "auto", label: "Auto-Switch (850 kg/m³)" },
+  { value: "Sarvak", label: "Lock Sarvak (20.3° API)" },
+  { value: "Gadvan", label: "Lock Gadvan (40.7° API)" },
+  { value: "custom", label: "Custom Lab Anchor" },
+];
+
 export const AuxiliaryPanel: React.FC = () => {
-  const { aux, setAux, resetAux } = useAppData();
+  const {
+    aux,
+    setAux,
+    resetAux,
+    causalEngineEnabled,
+    toggleCausalEngine,
+    causalConfig,
+    setCausalConfig,
+    resetCausalConfig,
+    causalResult,
+  } = useAppData();
 
   const bind = (key: keyof AuxParams) => ({
     def: { key, label: key },
@@ -74,8 +89,20 @@ export const AuxiliaryPanel: React.FC = () => {
     onCommit: (v: string) => setAux((prev) => ({ ...prev, [key]: key === "labSampleDate" ? v : Number.isFinite(Number(v)) ? Number(v) : prev[key] })),
   });
 
+  const bindCausalNum = (key: keyof CausalEngineConfig, label: string) => ({
+    def: { key, label },
+    value: causalConfig[key] as number,
+    onCommit: (v: string) => {
+      const num = Number(v);
+      if (Number.isFinite(num)) {
+        setCausalConfig((prev) => ({ ...prev, [key]: num }));
+      }
+    },
+  });
+
   const derivedLabOil = apiGravityToDensityKgM3(aux.labApiGravity);
   const derivedLabWater = salinityPpmToBrineDensityKgM3(aux.labWaterSalinityPpm);
+  const sum = causalResult.summary;
 
   const syncLabDensities = () => {
     setAux((prev) => ({
@@ -101,7 +128,7 @@ export const AuxiliaryPanel: React.FC = () => {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-sm font-bold uppercase tracking-wide text-[#102a43] dark:text-slate-100">External Lab Anchors &amp; Meter Parameters</h2>
-          <p className="text-xs text-[#52606d] dark:text-slate-400">Enter independent wellhead/separator lab measurements, Venturi spool geometry, and standard reference densities.</p>
+          <p className="text-xs text-[#52606d] dark:text-slate-400">Enter independent wellhead/separator lab measurements, Venturi spool geometry, and Causal Engine v2.1 inputs.</p>
         </div>
         <button onClick={resetAux} className="flex items-center gap-1.5 rounded-sm border border-[#cbd2d9] bg-white px-2.5 py-1 text-xs font-medium text-[#334e68] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-200"><RotateCcw size={12} /> Reset Defaults</button>
       </div>
@@ -109,7 +136,7 @@ export const AuxiliaryPanel: React.FC = () => {
       <Section
         icon={<Beaker size={14} />}
         title="Laboratory Test Data (External Ground-Truth Anchor)"
-        description="Directly drives the External Lab Benchmark, Measured GOR, and Bo / Oil Density drift audit"
+        description="Directly drives External Lab Benchmark, Measured GOR, Bo drift audit, and Causal Engine Custom/Lab-Prior mode"
         extra={
           <button
             type="button"
@@ -121,12 +148,128 @@ export const AuxiliaryPanel: React.FC = () => {
           </button>
         }
       >
-        <NumberField {...bind("labApiGravity")} def={{ key: "labApiGravity", label: "API gravity (°API)" }} />
-        <NumberField {...bind("labWaterSalinityPpm")} def={{ key: "labWaterSalinityPpm", label: "Water salinity (ppm)" }} />
-        <NumberField {...bind("labBswPercent")} def={{ key: "labBswPercent", label: "Lab BS&W (%)" }} />
-        <NumberField {...bind("labGorScfBbl")} def={{ key: "labGorScfBbl", label: "Lab GOR (scf/bbl)" }} />
-        <NumberField {...bind("labBoRb")} def={{ key: "labBoRb", label: "Lab Bo (rb/stb)" }} />
-        <NumberField {...bind("labSampleDate")} def={{ key: "labSampleDate", label: "Sample date" }} />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <NumberField {...bind("labApiGravity")} def={{ key: "labApiGravity", label: "API gravity (°API)" }} />
+          <NumberField {...bind("labWaterSalinityPpm")} def={{ key: "labWaterSalinityPpm", label: "Water salinity (ppm)" }} />
+          <NumberField {...bind("labBswPercent")} def={{ key: "labBswPercent", label: "Lab BS&W (%)" }} />
+          <NumberField {...bind("labGorScfBbl")} def={{ key: "labGorScfBbl", label: "Lab GOR (scf/bbl)" }} />
+          <NumberField {...bind("labBoRb")} def={{ key: "labBoRb", label: "Lab Bo (rb/stb)" }} />
+          <NumberField {...bind("labSampleDate")} def={{ key: "labSampleDate", label: "Sample date" }} />
+        </div>
+      </Section>
+
+      <Section
+        icon={<Cpu size={14} />}
+        title="Asmary Causal Engine v2.1.0 Parameters &amp; Self-Healing Controls"
+        description="Configure formation mode, sliding-window Huber-MAP solver, Column 19 water self-healing, and LKG spike guard"
+        extra={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleCausalEngine}
+              className={`rounded-sm border px-2.5 py-1 text-[10.5px] font-semibold transition ${
+                causalEngineEnabled
+                  ? "border-[#0f766e] bg-[#0f766e] text-white"
+                  : "border-[#cbd2d9] bg-white text-[#334e68] hover:border-[#0f766e] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-200"
+              }`}
+            >
+              Overlays: {causalEngineEnabled ? "ON" : "OFF"}
+            </button>
+            <button
+              type="button"
+              onClick={resetCausalConfig}
+              className="flex items-center gap-1 rounded-sm border border-[#cbd2d9] bg-white px-2 py-1 text-[10.5px] font-medium text-[#334e68] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-200"
+            >
+              <RotateCcw size={11} /> v2.1 Defaults
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          {/* Formation Mode Selector */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-[#52606d] dark:text-slate-400">Formation Mode:</span>
+            {FORMATION_MODES.map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                onClick={() => setCausalConfig((prev) => ({ ...prev, formationMode: m.value }))}
+                className={`rounded-sm border px-2.5 py-1 text-[11px] font-medium transition ${
+                  causalConfig.formationMode === m.value
+                    ? "border-[#0f766e] bg-[#f0fdfa] text-[#0f766e] dark:border-teal-500 dark:bg-teal-950/50 dark:text-teal-300"
+                    : "border-[#cbd2d9] bg-white text-[#52606d] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-300"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Safety & Self-Healing Toggles */}
+          <div className="flex flex-wrap gap-4 rounded-sm border border-[#e4e7ec] bg-[#f8fafc] px-3 py-2 text-xs dark:border-slate-700 dark:bg-[#1a2028]">
+            <label className="flex cursor-pointer items-center gap-1.5 text-[#102a43] dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={causalConfig.enableColumn19SelfHeal}
+                onChange={(e) => setCausalConfig((prev) => ({ ...prev, enableColumn19SelfHeal: e.target.checked }))}
+                className="accent-[#0f766e]"
+              />
+              <span>Auto-Heal Col 19 Water (WC Physics)</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5 text-[#102a43] dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={causalConfig.enableLkgSpikeGuard}
+                onChange={(e) => setCausalConfig((prev) => ({ ...prev, enableLkgSpikeGuard: e.target.checked }))}
+                className="accent-[#0f766e]"
+              />
+              <span>LKG Transient Spike Guard</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5 text-[#102a43] dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={causalConfig.useLabAnchorPrior}
+                onChange={(e) => setCausalConfig((prev) => ({ ...prev, useLabAnchorPrior: e.target.checked }))}
+                className="accent-[#0f766e]"
+              />
+              <span>Override ρo/ρw with Lab Test Anchor</span>
+            </label>
+          </div>
+
+          {/* Numeric Solver Inputs */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <NumberField {...bindCausalNum("windowMinutes", "Causal Window (min)")} />
+            <NumberField {...bindCausalNum("huberFScalePct", "Huber f_scale (%)")} />
+            <NumberField {...bindCausalNum("wetGasGvfThresholdPct", "Wet-Gas Hold GVF (%)")} />
+            <NumberField {...bindCausalNum("lkgMaxErrPct", "LKG Guard Max Err (%)")} />
+            <NumberField {...bindCausalNum("formationSwitchRhoKgM3", "Auto-Switch ρo (kg/m³)")} />
+            <NumberField {...bindCausalNum("apiTolerancePct", "API 20.3 Pass Band (%)")} />
+          </div>
+
+          {/* Live Engine Diagnostics Summary Strip */}
+          {sum.rowCount > 0 && (
+            <div className="space-y-1.5 rounded-sm border border-[#cbd2d9] bg-[#f4f6f9] p-2.5 text-[11px] dark:border-slate-700 dark:bg-[#1a2028]">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[#102a43] dark:text-slate-200">
+                <span>
+                  Active: <strong>{sum.dominantFormation}</strong> · Healthy Pass: <strong>{sum.rawHealthyPassPct.toFixed(1)}% → {sum.guardedHealthyPassPct.toFixed(1)}%</strong> · MAE: <strong>{sum.rawHealthyMaePct.toFixed(2)}% → {sum.guardedHealthyMaePct.toFixed(2)}%</strong>
+                </span>
+                <span className="text-[#52606d] dark:text-slate-400">
+                  Fingerprint: <strong>{sum.datasetFingerprint}</strong> · LKG Clamps: <strong>{sum.lkgClampedCount}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[#0f766e] dark:text-teal-300">
+                <ShieldCheck size={13} />
+                <span>{sum.waterColumnReason}</span>
+              </div>
+              {sum.outOfCalibrationWarning && (
+                <div className="flex items-center gap-1.5 text-[#b45309] dark:text-amber-300">
+                  <AlertTriangle size={13} />
+                  <span>{sum.outOfCalibrationWarning}</span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </Section>
 
       <Section
@@ -157,9 +300,11 @@ export const AuxiliaryPanel: React.FC = () => {
           </div>
         }
       >
-        <NumberField {...bind("pipeInternalDiameterMm")} def={{ key: "pipeInternalDiameterMm", label: "Pipe ID (mm)" }} />
-        <NumberField {...bind("throatDiameterMm")} def={{ key: "throatDiameterMm", label: "Throat diameter (mm)" }} />
-        <NumberField {...bind("dischargeCoefficient")} def={{ key: "dischargeCoefficient", label: "Discharge coeff. Cq" }} />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <NumberField {...bind("pipeInternalDiameterMm")} def={{ key: "pipeInternalDiameterMm", label: "Pipe ID (mm)" }} />
+          <NumberField {...bind("throatDiameterMm")} def={{ key: "throatDiameterMm", label: "Throat diameter (mm)" }} />
+          <NumberField {...bind("dischargeCoefficient")} def={{ key: "dischargeCoefficient", label: "Discharge coeff. Cq" }} />
+        </div>
       </Section>
 
       <Section
@@ -167,10 +312,12 @@ export const AuxiliaryPanel: React.FC = () => {
         title="Standard Fluid Densities &amp; Operational Thresholds"
         description="Reference densities for API MPMS 20.3 mass-balance fallback and wet-gas regime alert limit"
       >
-        <NumberField {...bind("rhoOilStd")} def={{ key: "rhoOilStd", label: "Std oil density (kg/m³)" }} />
-        <NumberField {...bind("rhoWaterStd")} def={{ key: "rhoWaterStd", label: "Std water density (kg/m³)" }} />
-        <NumberField {...bind("rhoGasStd")} def={{ key: "rhoGasStd", label: "Std gas density (kg/m³)" }} />
-        <NumberField {...bind("wetGasGvfThreshold")} def={{ key: "wetGasGvfThreshold", label: "Wet-gas GVF threshold (%)" }} />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <NumberField {...bind("rhoOilStd")} def={{ key: "rhoOilStd", label: "Std oil density (kg/m³)" }} />
+          <NumberField {...bind("rhoWaterStd")} def={{ key: "rhoWaterStd", label: "Std water density (kg/m³)" }} />
+          <NumberField {...bind("rhoGasStd")} def={{ key: "rhoGasStd", label: "Std gas density (kg/m³)" }} />
+          <NumberField {...bind("wetGasGvfThreshold")} def={{ key: "wetGasGvfThreshold", label: "Wet-gas GVF threshold (%)" }} />
+        </div>
       </Section>
     </div>
   );
