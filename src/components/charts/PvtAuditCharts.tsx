@@ -1,5 +1,5 @@
 /**
- * PVT audit charts (v5.0 + Asmary Causal Engine v2.1.0 non-destructive overlay):
+ * PVT audit charts (v5.0 + Zero-Bias Asmary Causal Engine v2.2.0 non-destructive overlay):
  * 1. API MPMS Ch. 20.3 Act-vs-Std Mass-Balance Closure (physical conservation law)
  * 2. External Lab vs Meter Benchmark (API->rho_o, Salinity->rho_w, BS&W, Lab GOR, Lab Bo + sample age)
  * 3. Measured GOR vs External Lab GOR (point-by-point time-series, zero guessed Rs/Bg lines)
@@ -24,7 +24,7 @@ import {
   ReferenceArea,
 } from "recharts";
 import { computeLabBenchmark, summarizeBoAndDensityDrift, type DerivedRow } from "../../lib/pvt";
-import { CHART, TOOLTIP_STYLE } from "../../lib/theme";
+import { getChartTheme } from "../../lib/theme";
 import { downsample, formatTimeLabelForSpan } from "../../lib/downsample";
 import { SCF_BBL_TO_SM3_SM3 } from "../../lib/units";
 import { useAppData } from "../../context/AppDataContext";
@@ -35,7 +35,8 @@ import { AxisUnitHeader } from "./AxisUnitHeader";
 const numFormatter = (v: unknown): string => (typeof v === "number" ? String(round(v, 4)) : String(v ?? ""));
 
 export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { causalEngineEnabled, causalByIdx, causalResult } = useAppData();
+  const { themeMode, causalEngineEnabled, causalByIdx, filteredCausalSummary } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
@@ -57,7 +58,7 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
     [data, spanMin, causalEngineEnabled, causalByIdx]
   );
 
-  const cs = causalResult.summary;
+  const cs = filteredCausalSummary;
 
   return (
     <ChartCard
@@ -65,13 +66,15 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
       subtitle={
         `[API 20.3 PVT CHECK] (Actual Mass − Standard Mass) / Standard Mass (%) · raw mean = ${meanErr >= 0 ? "+" : ""}${meanErr}%` +
         (causalEngineEnabled
-          ? ` · Engine v2.1 Healthy Pass: ${cs.guardedHealthyPassPct.toFixed(1)}% (MAE ${cs.guardedHealthyMaePct.toFixed(2)}%)`
+          ? ` · Engine v2.2 Healthy Pass: ${cs.guardedHealthyPassPct.toFixed(1)}% (MAE ${cs.guardedHealthyMaePct.toFixed(2)}%)`
           : " (±5% tolerance)")
       }
     >
       {causalEngineEnabled && cs.rowCount > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-sm border border-[#0f766e]/30 bg-[#f0fdfa] px-2.5 py-1.5 text-[10.5px] text-[#115e59] dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200">
-          <span className="font-bold">5-State Isolation ({cs.dominantFormation}):</span>
+          <span className="font-bold">
+            5-State Isolation ({cs.dominantFluidBasis} · {cs.fluidProfile.apiGravity.toFixed(1)}° API):
+          </span>
           <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200">
             ACTIVE {cs.stateCounts.ACTIVE_PVT_CAL}
           </span>
@@ -101,45 +104,45 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
       )}
       <ResponsiveContainer width="100%" height={295}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 18, left: 12, bottom: 4 }}>
-          <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
-          <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+          <CartesianGrid stroke={colors.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
+          <XAxis dataKey="t" stroke={colors.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
           <YAxis
-            stroke={CHART.axis}
+            stroke={colors.axis}
             fontSize={11.5}
             tickMargin={5}
             width={62}
             domain={[(min: number) => Math.min(-6, Math.floor(min - 1)), (max: number) => Math.max(6, Math.ceil(max + 1))]}
-            label={<AxisUnitHeader text="Error (%)" color={CHART.axis} align="left" />}
+            label={<AxisUnitHeader text="Error (%)" color={colors.axis} align="left" />}
           />
-          <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: unknown) => `${numFormatter(v)}%`} />
+          <Tooltip contentStyle={tooltipStyle} formatter={(v: unknown) => `${numFormatter(v)}%`} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
-          <ReferenceArea y1={-3} y2={3} fill={CHART.oil} fillOpacity={0.08} ifOverflow="extendDomain" />
+          <ReferenceArea y1={-3} y2={3} fill={colors.oil} fillOpacity={0.08} ifOverflow="extendDomain" />
           {causalEngineEnabled && (
-            <ReferenceArea y1={-1.5} y2={1.5} fill={CHART.teal} fillOpacity={0.1} ifOverflow="extendDomain" />
+            <ReferenceArea y1={-1.5} y2={1.5} fill={colors.teal} fillOpacity={0.1} ifOverflow="extendDomain" />
           )}
-          <ReferenceLine y={5} stroke={CHART.danger} strokeDasharray="5 3" label={{ value: "+5% limit", fill: CHART.danger, fontSize: 10.5, position: "insideTopRight" }} />
-          <ReferenceLine y={-5} stroke={CHART.danger} strokeDasharray="5 3" label={{ value: "−5% limit", fill: CHART.danger, fontSize: 10.5, position: "insideBottomRight" }} />
-          <ReferenceLine y={0} stroke={CHART.axis} strokeWidth={1.2} />
+          <ReferenceLine y={5} stroke={colors.danger} strokeDasharray="5 3" label={{ value: "+5% limit", fill: colors.danger, fontSize: 10.5, position: "insideTopRight" }} />
+          <ReferenceLine y={-5} stroke={colors.danger} strokeDasharray="5 3" label={{ value: "−5% limit", fill: colors.danger, fontSize: 10.5, position: "insideBottomRight" }} />
+          <ReferenceLine y={0} stroke={colors.axis} strokeWidth={1.2} />
           <Line
             type="monotone"
             dataKey="errPct"
             name="Act vs Std Mass Error (%)"
-            stroke={CHART.water}
+            stroke={colors.water}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 3.2, fill: CHART.water, strokeWidth: 0 }}
-            activeDot={{ r: 5, fill: CHART.water, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 3.2, fill: colors.water, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: colors.water, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
           {causalEngineEnabled && (
             <Line
               type="monotone"
               dataKey="errCorrPct"
-              name="Engine v2.1 Guarded Error (%)"
-              stroke={CHART.oil}
+              name="Engine v2.2 Guarded Error (%)"
+              stroke={colors.oil}
               strokeWidth={2}
               dot={false}
-              activeDot={{ r: 4.5, fill: CHART.oil, stroke: "#fff", strokeWidth: 1.5 }}
+              activeDot={{ r: 4.5, fill: colors.oil, stroke: "#fff", strokeWidth: 1.5 }}
               isAnimationActive={false}
             />
           )}
@@ -150,7 +153,8 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
 };
 
 export const ExternalLabBenchmarkChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux } = useAppData();
+  const { aux, themeMode } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const bench = useMemo(() => computeLabBenchmark(data, aux), [data, aux]);
   const chartData = useMemo(
     () =>
@@ -182,17 +186,17 @@ export const ExternalLabBenchmarkChart: React.FC<{ data: DerivedRow[] }> = ({ da
       ) : (
         <ResponsiveContainer width="100%" height={295}>
           <BarChart data={chartData} layout="vertical" margin={{ top: 18, right: 24, left: 10, bottom: 8 }}>
-            <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} horizontal={false} />
+            <CartesianGrid stroke={colors.grid} strokeDasharray="4 4" strokeOpacity={0.6} horizontal={false} />
             <XAxis
               type="number"
-              stroke={CHART.axis}
+              stroke={colors.axis}
               fontSize={11}
               domain={[(min: number) => Math.min(-10, Math.floor(min - 2)), (max: number) => Math.max(10, Math.ceil(max + 2))]}
               tickFormatter={(v: number) => `${v}%`}
             />
-            <YAxis type="category" dataKey="name" stroke={CHART.axis} fontSize={11} width={142} />
+            <YAxis type="category" dataKey="name" stroke={colors.axis} fontSize={11} width={142} />
             <Tooltip
-              contentStyle={TOOLTIP_STYLE}
+              contentStyle={tooltipStyle}
               formatter={(v: unknown, _name: unknown, item: { payload?: { meterAvg: number; labRef: number; unit: string } }) => {
                 const p = item?.payload;
                 return p
@@ -200,14 +204,14 @@ export const ExternalLabBenchmarkChart: React.FC<{ data: DerivedRow[] }> = ({ da
                   : `${numFormatter(v)}%`;
               }}
             />
-            <ReferenceLine x={0} stroke={CHART.axis} strokeWidth={1.2} />
-            <ReferenceLine x={5} stroke={CHART.danger} strokeDasharray="4 3" />
-            <ReferenceLine x={-5} stroke={CHART.danger} strokeDasharray="4 3" />
+            <ReferenceLine x={0} stroke={colors.axis} strokeWidth={1.2} />
+            <ReferenceLine x={5} stroke={colors.danger} strokeDasharray="4 3" />
+            <ReferenceLine x={-5} stroke={colors.danger} strokeDasharray="4 3" />
             <Bar dataKey="devPct" name="Meter vs Lab Deviation (%)" radius={[0, 3, 3, 0]} maxBarSize={22}>
               {chartData.map((entry, idx) => (
                 <Cell
                   key={idx}
-                  fill={entry.absDev > 5 ? CHART.danger : entry.absDev > 2.5 ? CHART.accent : CHART.oil}
+                  fill={entry.absDev > 5 ? colors.danger : entry.absDev > 2.5 ? colors.accent : colors.oil}
                 />
               ))}
             </Bar>
@@ -219,7 +223,8 @@ export const ExternalLabBenchmarkChart: React.FC<{ data: DerivedRow[] }> = ({ da
 };
 
 export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux, unitSystem, causalEngineEnabled, causalByIdx } = useAppData();
+  const { aux, unitSystem, themeMode, causalEngineEnabled, causalByIdx } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const isSi = unitSystem === "si";
   const gorFactor = isSi ? SCF_BBL_TO_SM3_SM3 : 1;
   const gorUnit = isSi ? "Sm³/Sm³" : "scf/bbl";
@@ -260,43 +265,43 @@ export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
     >
       <ResponsiveContainer width="100%" height={295}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 18, left: 12, bottom: 4 }}>
-          <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
-          <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+          <CartesianGrid stroke={colors.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
+          <XAxis dataKey="t" stroke={colors.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
           <YAxis
-            stroke={CHART.water}
+            stroke={colors.water}
             fontSize={11.5}
             tickMargin={5}
             width={68}
-            label={<AxisUnitHeader text={`GOR (${gorUnit})`} color={CHART.water} align="left" />}
+            label={<AxisUnitHeader text={`GOR (${gorUnit})`} color={colors.water} align="left" />}
           />
-          <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: unknown) => `${numFormatter(v)} ${gorUnit}`} />
+          <Tooltip contentStyle={tooltipStyle} formatter={(v: unknown) => `${numFormatter(v)} ${gorUnit}`} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
           {aux.labGorScfBbl > 0 && (
             <ReferenceLine
               y={labGorDisp}
-              stroke={CHART.oil}
+              stroke={colors.oil}
               strokeDasharray="5 3"
               ifOverflow="extendDomain"
-              label={{ value: `Lab GOR (${labGorDisp})`, fill: CHART.oil, fontSize: 11, position: "insideTopRight" }}
+              label={{ value: `Lab GOR (${labGorDisp})`, fill: colors.oil, fontSize: 11, position: "insideTopRight" }}
             />
           )}
           <Line
             type="monotone"
             dataKey="gorMeasured"
             name={`MPFM GOR (${gorUnit})`}
-            stroke={CHART.water}
+            stroke={colors.water}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 3.2, fill: CHART.water, strokeWidth: 0 }}
-            activeDot={{ r: 5, fill: CHART.water, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 3.2, fill: colors.water, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: colors.water, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
           {causalEngineEnabled && (
             <Line
               type="monotone"
               dataKey="gorCorr"
-              name={`Engine v2.1 GOR (${gorUnit})`}
-              stroke={CHART.teal}
+              name={`Engine v2.2 GOR (${gorUnit})`}
+              stroke={colors.teal}
               strokeWidth={1.8}
               strokeDasharray="4 3"
               dot={false}
@@ -310,7 +315,8 @@ export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
 };
 
 export const BoAndDensityAnchorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux, causalEngineEnabled, causalByIdx } = useAppData();
+  const { aux, themeMode, causalEngineEnabled, causalByIdx } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const drift = useMemo(() => summarizeBoAndDensityDrift(data, aux), [data, aux]);
   const spanMin =
     data.length > 1
@@ -347,47 +353,47 @@ export const BoAndDensityAnchorChart: React.FC<{ data: DerivedRow[] }> = ({ data
     >
       <ResponsiveContainer width="100%" height={295}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 18, left: 12, bottom: 4 }}>
-          <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
-          <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+          <CartesianGrid stroke={colors.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
+          <XAxis dataKey="t" stroke={colors.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
           <YAxis
             yAxisId="bo"
-            stroke={CHART.accent}
+            stroke={colors.accent}
             fontSize={11.5}
             tickMargin={5}
             width={62}
             domain={["auto", "auto"]}
-            label={<AxisUnitHeader text="Bo (rb/stb)" color={CHART.accent} align="left" />}
+            label={<AxisUnitHeader text="Bo (rb/stb)" color={colors.accent} align="left" />}
           />
           <YAxis
             yAxisId="dens"
             orientation="right"
-            stroke={CHART.teal}
+            stroke={colors.teal}
             fontSize={11.5}
             tickMargin={5}
             width={72}
             domain={["auto", "auto"]}
-            label={<AxisUnitHeader text="ρo (kg/m³)" color={CHART.teal} align="right" />}
+            label={<AxisUnitHeader text="ρo (kg/m³)" color={colors.teal} align="right" />}
           />
-          <Tooltip contentStyle={TOOLTIP_STYLE} formatter={numFormatter} />
+          <Tooltip contentStyle={tooltipStyle} formatter={numFormatter} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
           {drift.labBoRef !== null && (
             <ReferenceLine
               yAxisId="bo"
               y={round(drift.labBoRef, 3)}
-              stroke={CHART.accent}
+              stroke={colors.accent}
               strokeDasharray="5 3"
               ifOverflow="extendDomain"
-              label={{ value: `Lab Bo (${round(drift.labBoRef, 3)})`, fill: CHART.accent, fontSize: 10.5, position: "insideTopLeft" }}
+              label={{ value: `Lab Bo (${round(drift.labBoRef, 3)})`, fill: colors.accent, fontSize: 10.5, position: "insideTopLeft" }}
             />
           )}
           {drift.labOilDensityRef !== null && (
             <ReferenceLine
               yAxisId="dens"
               y={round(drift.labOilDensityRef, 1)}
-              stroke={CHART.oil}
+              stroke={colors.oil}
               strokeDasharray="5 3"
               ifOverflow="extendDomain"
-              label={{ value: `Lab API ρo (${round(drift.labOilDensityRef, 0)})`, fill: CHART.oil, fontSize: 10.5, position: "insideBottomRight" }}
+              label={{ value: `Lab API ρo (${round(drift.labOilDensityRef, 0)})`, fill: colors.oil, fontSize: 10.5, position: "insideBottomRight" }}
             />
           )}
           <Line
@@ -395,11 +401,11 @@ export const BoAndDensityAnchorChart: React.FC<{ data: DerivedRow[] }> = ({ data
             type="monotone"
             dataKey="boMeasured"
             name="MPFM Bo (Act/Std Oil)"
-            stroke={CHART.accent}
+            stroke={colors.accent}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 3.2, fill: CHART.accent, strokeWidth: 0 }}
-            activeDot={{ r: 5, fill: CHART.accent, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 3.2, fill: colors.accent, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: colors.accent, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
           {causalEngineEnabled && (
@@ -407,8 +413,8 @@ export const BoAndDensityAnchorChart: React.FC<{ data: DerivedRow[] }> = ({ data
               yAxisId="bo"
               type="monotone"
               dataKey="boCorr"
-              name="Engine v2.1 Bo (eff)"
-              stroke={CHART.purple}
+              name="Engine v2.2 Bo (eff)"
+              stroke={colors.purple}
               strokeWidth={1.8}
               strokeDasharray="4 3"
               dot={false}
@@ -420,11 +426,11 @@ export const BoAndDensityAnchorChart: React.FC<{ data: DerivedRow[] }> = ({ data
             type="monotone"
             dataKey="oilDensity"
             name="MPFM Oil Density (kg/m³)"
-            stroke={CHART.teal}
+            stroke={colors.teal}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 3.2, fill: CHART.teal, strokeWidth: 0 }}
-            activeDot={{ r: 5, fill: CHART.teal, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 3.2, fill: colors.teal, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: colors.teal, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
         </ComposedChart>

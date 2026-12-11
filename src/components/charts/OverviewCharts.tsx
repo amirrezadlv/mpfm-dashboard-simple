@@ -1,8 +1,8 @@
 /**
  * Overview page charts: Production Timeline, GVF vs Watercut, and P-T-dP Process Envelope.
  * Features adaptive bar bucketing for high data volumes, timestamp-locked Brush persistence
- * across live refreshes, horizontal non-overlapping top-of-axis unit headers, and
- * non-destructive Asmary Causal Engine v2.1.0 dashed overlays when toggled ON.
+ * across live refreshes, WCAG dark-mode chart contrast, horizontal non-overlapping top-of-axis
+ * unit headers, and non-destructive Asmary Causal Engine v2.2.0 dashed overlays when toggled ON.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -21,7 +21,7 @@ import {
   Brush,
 } from "recharts";
 import type { DerivedRow } from "../../lib/pvt";
-import { CHART, TOOLTIP_STYLE } from "../../lib/theme";
+import { getChartTheme } from "../../lib/theme";
 import {
   aggregateTimeBuckets,
   downsample,
@@ -35,8 +35,9 @@ import ChartCard from "../ChartCard";
 import { AxisUnitHeader } from "./AxisUnitHeader";
 
 export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem, brushRangeMs, setBrushRangeMs, causalEngineEnabled, causalByIdx } = useAppData();
+  const { unitSystem, themeMode, brushRangeMs, setBrushRangeMs, causalEngineEnabled, causalByIdx } = useAppData();
   const [seriesMode, setSeriesMode] = useState<"bars" | "lines">("bars");
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
 
   const spanMin =
     data.length > 1
@@ -103,7 +104,7 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
         (seriesMode === "bars"
           ? `Std. Oil & Water (${liqUnit}, ${isBucketed ? "time-binned bars" : "bars"}) with Std. Gas (${gasUnit}, line)`
           : `Std. Oil & Water (${liqUnit}, lines) with Std. Gas (${gasUnit}, line)`) +
-        (causalEngineEnabled ? " · Dashed overlay: Engine v2.1 Corrected Oil & Water" : "")
+        (causalEngineEnabled ? " · Dashed overlay: Engine v2.2 Corrected Oil & Water" : "")
       }
       actions={
         <div className="flex items-center rounded-sm border border-[#cbd2d9] bg-white p-0.5 text-[11px] dark:border-slate-600 dark:bg-[#262f3a]">
@@ -137,31 +138,31 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
           margin={{ top: 26, right: 16, left: 10, bottom: 4 }}
           barCategoryGap="16%"
         >
-          <CartesianGrid stroke={CHART.grid} strokeDasharray="3 3" vertical={false} />
-          <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+          <CartesianGrid stroke={colors.grid} strokeDasharray="3 3" vertical={false} />
+          <XAxis dataKey="t" stroke={colors.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
           <YAxis
             yAxisId="liq"
-            stroke={CHART.axis}
+            stroke={colors.axis}
             fontSize={11.5}
             tickMargin={5}
             width={62}
-            label={<AxisUnitHeader text={liqUnit} color={CHART.axis} align="left" />}
+            label={<AxisUnitHeader text={liqUnit} color={colors.axis} align="left" />}
           />
           <YAxis
             yAxisId="gas"
             orientation="right"
-            stroke={CHART.gas}
+            stroke={colors.gas}
             fontSize={11.5}
             tickMargin={5}
             width={60}
-            label={<AxisUnitHeader text={gasUnit} color={CHART.gas} align="right" />}
+            label={<AxisUnitHeader text={gasUnit} color={colors.gas} align="right" />}
           />
-          <Tooltip contentStyle={TOOLTIP_STYLE} />
+          <Tooltip contentStyle={tooltipStyle} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
           {seriesMode === "bars" ? (
             <>
-              <Bar yAxisId="liq" dataKey="oil" name={`Std. Oil (${liqUnit})`} fill={CHART.oil} radius={[2, 2, 0, 0]} maxBarSize={22} />
-              <Bar yAxisId="liq" dataKey="water" name={`Std. Water (${liqUnit})`} fill={CHART.water} radius={[2, 2, 0, 0]} maxBarSize={22} />
+              <Bar yAxisId="liq" dataKey="oil" name={`Std. Oil (${liqUnit})`} fill={colors.oil} radius={[2, 2, 0, 0]} maxBarSize={22} />
+              <Bar yAxisId="liq" dataKey="water" name={`Std. Water (${liqUnit})`} fill={colors.water} radius={[2, 2, 0, 0]} maxBarSize={22} />
             </>
           ) : (
             <>
@@ -170,18 +171,18 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
                 type="monotone"
                 dataKey="oil"
                 name={`Std. Oil (${liqUnit})`}
-                stroke={CHART.oil}
+                stroke={colors.oil}
                 strokeWidth={2}
-                dot={showDots ? { r: 2.5, fill: CHART.oil, strokeWidth: 0 } : false}
+                dot={showDots ? { r: 2.5, fill: colors.oil, strokeWidth: 0 } : false}
               />
               <Line
                 yAxisId="liq"
                 type="monotone"
                 dataKey="water"
                 name={`Std. Water (${liqUnit})`}
-                stroke={CHART.water}
+                stroke={colors.water}
                 strokeWidth={2}
-                dot={showDots ? { r: 2.5, fill: CHART.water, strokeWidth: 0 } : false}
+                dot={showDots ? { r: 2.5, fill: colors.water, strokeWidth: 0 } : false}
               />
             </>
           )}
@@ -191,8 +192,8 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
                 yAxisId="liq"
                 type="monotone"
                 dataKey="oilCorr"
-                name={`Engine v2.1 Oil (${liqUnit})`}
-                stroke={CHART.teal}
+                name={`Engine v2.2 Oil (${liqUnit})`}
+                stroke={colors.teal}
                 strokeWidth={2}
                 strokeDasharray="5 3"
                 dot={false}
@@ -202,8 +203,8 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
                 yAxisId="liq"
                 type="monotone"
                 dataKey="waterCorr"
-                name={`Engine v2.1 Water (${liqUnit})`}
-                stroke={CHART.purple}
+                name={`Engine v2.2 Water (${liqUnit})`}
+                stroke={colors.purple}
                 strokeWidth={2}
                 strokeDasharray="5 3"
                 dot={false}
@@ -214,8 +215,8 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
           <Brush
             dataKey="t"
             height={20}
-            stroke={CHART.navyLine}
-            fill={CHART.brushFill}
+            stroke={colors.navyLine}
+            fill={colors.brushFill}
             travellerWidth={8}
             startIndex={startIndex}
             endIndex={endIndex}
@@ -226,10 +227,10 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
             type="monotone"
             dataKey="gas"
             name={`Std. Gas (${gasUnit})`}
-            stroke={CHART.gas}
+            stroke={colors.gas}
             strokeWidth={2}
-            dot={showDots ? { r: 2.5, fill: CHART.gas, strokeWidth: 0 } : false}
-            activeDot={{ r: 4.5, fill: CHART.gas, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={showDots ? { r: 2.5, fill: colors.gas, strokeWidth: 0 } : false}
+            activeDot={{ r: 4.5, fill: colors.gas, stroke: "#fff", strokeWidth: 1.5 }}
           />
         </ComposedChart>
       </ResponsiveContainer>
@@ -238,7 +239,8 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
 };
 
 export const GvfWatercutChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux, causalEngineEnabled, causalByIdx } = useAppData();
+  const { aux, themeMode, causalEngineEnabled, causalByIdx } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
@@ -264,79 +266,79 @@ export const GvfWatercutChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
       title="Actual GVF vs Standard Watercut"
       subtitle={
         "Dual-axis phase fraction stability with wet-gas & lab BS&W limits" +
-        (causalEngineEnabled ? " · Dashed overlay: Engine v2.1 Watercut (%)" : "")
+        (causalEngineEnabled ? " · Dashed overlay: Engine v2.2 Watercut (%)" : "")
       }
     >
       <ResponsiveContainer width="100%" height={305}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>
-          <CartesianGrid stroke={CHART.grid} strokeDasharray="3 3" vertical={false} />
-          <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+          <CartesianGrid stroke={colors.grid} strokeDasharray="3 3" vertical={false} />
+          <XAxis dataKey="t" stroke={colors.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
           <YAxis
             yAxisId="gvf"
-            stroke={CHART.accent}
+            stroke={colors.accent}
             fontSize={11.5}
             tickMargin={5}
             width={56}
             domain={[0, 100]}
-            label={<AxisUnitHeader text="GVF %" color={CHART.accent} align="left" />}
+            label={<AxisUnitHeader text="GVF %" color={colors.accent} align="left" />}
           />
           <YAxis
             yAxisId="wc"
             orientation="right"
-            stroke={CHART.water}
+            stroke={colors.water}
             fontSize={11.5}
             tickMargin={5}
             width={56}
             domain={[0, 100]}
-            label={<AxisUnitHeader text="WC %" color={CHART.water} align="right" />}
+            label={<AxisUnitHeader text="WC %" color={colors.water} align="right" />}
           />
-          <Tooltip contentStyle={TOOLTIP_STYLE} />
+          <Tooltip contentStyle={tooltipStyle} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
           {aux.labBswPercent > 0 && (
             <ReferenceLine
               yAxisId="wc"
               y={aux.labBswPercent}
-              stroke={CHART.teal}
+              stroke={colors.teal}
               strokeDasharray="4 3"
               ifOverflow="extendDomain"
-              label={{ value: `Lab BS&W (${aux.labBswPercent}%)`, fill: CHART.teal, fontSize: 11, position: "insideBottomRight" }}
+              label={{ value: `Lab BS&W (${aux.labBswPercent}%)`, fill: colors.teal, fontSize: 11, position: "insideBottomRight" }}
             />
           )}
           <ReferenceLine
             yAxisId="gvf"
             y={aux.wetGasGvfThreshold}
             ifOverflow="extendDomain"
-            stroke={CHART.danger}
+            stroke={colors.danger}
             strokeDasharray="6 3"
-            label={{ value: "Wet-gas limit", fill: CHART.danger, fontSize: 11, position: "insideTopLeft" }}
+            label={{ value: "Wet-gas limit", fill: colors.danger, fontSize: 11, position: "insideTopLeft" }}
           />
           <Line
             yAxisId="gvf"
             type="monotone"
             dataKey="gvf"
             name="Act. GVF (%)"
-            stroke={CHART.accent}
+            stroke={colors.accent}
             strokeWidth={2}
-            dot={showDots ? { r: 2.5, fill: CHART.accent, strokeWidth: 0 } : false}
-            activeDot={{ r: 4.5, fill: CHART.accent, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={showDots ? { r: 2.5, fill: colors.accent, strokeWidth: 0 } : false}
+            activeDot={{ r: 4.5, fill: colors.accent, stroke: "#fff", strokeWidth: 1.5 }}
           />
           <Line
             yAxisId="wc"
             type="monotone"
             dataKey="wc"
             name="Std. Watercut (%)"
-            stroke={CHART.water}
+            stroke={colors.water}
             strokeWidth={2}
-            dot={showDots ? { r: 2.5, fill: CHART.water, strokeWidth: 0 } : false}
-            activeDot={{ r: 4.5, fill: CHART.water, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={showDots ? { r: 2.5, fill: colors.water, strokeWidth: 0 } : false}
+            activeDot={{ r: 4.5, fill: colors.water, stroke: "#fff", strokeWidth: 1.5 }}
           />
           {causalEngineEnabled && (
             <Line
               yAxisId="wc"
               type="monotone"
               dataKey="wcCorr"
-              name="Engine v2.1 WC (%)"
-              stroke={CHART.purple}
+              name="Engine v2.2 WC (%)"
+              stroke={colors.purple}
               strokeWidth={2}
               strokeDasharray="5 3"
               dot={false}
@@ -350,7 +352,8 @@ export const GvfWatercutChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
 };
 
 export const ProcessEnvelopeChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem } = useAppData();
+  const { unitSystem, themeMode } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
@@ -376,32 +379,32 @@ export const ProcessEnvelopeChart: React.FC<{ data: DerivedRow[] }> = ({ data })
     >
       <ResponsiveContainer width="100%" height={255}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>
-          <CartesianGrid stroke={CHART.grid} strokeDasharray="3 3" vertical={false} />
-          <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+          <CartesianGrid stroke={colors.grid} strokeDasharray="3 3" vertical={false} />
+          <XAxis dataKey="t" stroke={colors.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
           <YAxis
             yAxisId="p"
-            stroke={CHART.navyLine}
+            stroke={colors.navyLine}
             fontSize={11.5}
             tickMargin={5}
             width={64}
             domain={["auto", "auto"]}
-            label={<AxisUnitHeader text={`${pUnit} / dP`} color={CHART.navyLine} align="left" />}
+            label={<AxisUnitHeader text={`${pUnit} / dP`} color={colors.navyLine} align="left" />}
           />
           <YAxis
             yAxisId="temp"
             orientation="right"
-            stroke={CHART.accent}
+            stroke={colors.accent}
             fontSize={11.5}
             tickMargin={5}
             width={56}
             domain={["auto", "auto"]}
-            label={<AxisUnitHeader text={tUnit} color={CHART.accent} align="right" />}
+            label={<AxisUnitHeader text={tUnit} color={colors.accent} align="right" />}
           />
-          <Tooltip contentStyle={TOOLTIP_STYLE} />
+          <Tooltip contentStyle={tooltipStyle} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "6px" }} />
-          <Line yAxisId="p" type="monotone" dataKey="pressure" name={`Line Pressure (${pUnit})`} stroke={CHART.navyLine} strokeWidth={2} dot={false} />
-          <Line yAxisId="p" type="monotone" dataKey="dp" name="Venturi dP (raw)" stroke={CHART.teal} strokeWidth={1.6} strokeDasharray="4 2" dot={false} connectNulls />
-          <Line yAxisId="temp" type="monotone" dataKey="temperature" name={`Line Temp (${tUnit})`} stroke={CHART.accent} strokeWidth={2} dot={false} />
+          <Line yAxisId="p" type="monotone" dataKey="pressure" name={`Line Pressure (${pUnit})`} stroke={colors.navyLine} strokeWidth={2} dot={false} />
+          <Line yAxisId="p" type="monotone" dataKey="dp" name="Venturi dP (raw)" stroke={colors.teal} strokeWidth={1.6} strokeDasharray="4 2" dot={false} connectNulls />
+          <Line yAxisId="temp" type="monotone" dataKey="temperature" name={`Line Temp (${tUnit})`} stroke={colors.accent} strokeWidth={2} dot={false} />
         </ComposedChart>
       </ResponsiveContainer>
     </ChartCard>

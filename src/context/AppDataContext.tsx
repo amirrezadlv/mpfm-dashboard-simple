@@ -3,7 +3,7 @@
  * timestamp-anchored brush range lock (propagated across KPIs, diagnostics,
  * CSV export, and all charts), unit system, theme mode (Engineering Light Gray /
  * Control-Room Charcoal), live presets, meter health diagnostics,
- * single-pass derived-row memoization, and Asmary Causal Engine v2.1.0 toggle & state.
+ * single-pass derived-row memoization, and lazy-gated Asmary Causal Engine v2.2.0.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -14,8 +14,11 @@ import { loadExcelFile, loadGoogleSheet, loadSampleDataset } from "../lib/ingest
 import { computeDerivedRow, type DerivedRow } from "../lib/pvt";
 import {
   DEFAULT_CAUSAL_ENGINE_CONFIG,
+  createIdleCausalResult,
   runAsmaryCausalEngineV21,
+  summarizeCausalSubset,
   type CausalEngineResult,
+  type CausalEngineSummary,
   type CausalRowOutput,
 } from "../lib/causalEngineV21";
 import {
@@ -54,7 +57,7 @@ interface AppDataContextValue {
   aux: AuxParams;
   setAux: (updater: (prev: AuxParams) => AuxParams) => void;
   resetAux: () => void;
-  // --- Causal Engine v2.1.0 controls & outputs ---
+  // --- Causal Engine v2.2.0 controls & outputs ---
   causalEngineEnabled: boolean;
   setCausalEngineEnabled: (enabled: boolean) => void;
   toggleCausalEngine: () => void;
@@ -63,6 +66,10 @@ interface AppDataContextValue {
   resetCausalConfig: () => void;
   causalResult: CausalEngineResult;
   causalByIdx: Map<number, CausalRowOutput>;
+  /** Engine KPIs aggregated strictly over the active Time-Window + Brush subset. */
+  filteredCausalSummary: CausalEngineSummary;
+  /** Runs engine on demand for CSV export even when the overlay toggle is OFF. */
+  computeCausalNow: () => Map<number, CausalRowOutput>;
   // --- Existing UI & live controls ---
   unitSystem: UnitSystem;
   setUnitSystem: (u: UnitSystem) => void;
@@ -141,7 +148,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     []
   );
 
-  /** Changing the top-bar quick time window intentionally clears any custom brush lock. */
   const setTimeWindowMinutes = useCallback((w: TimeWindowMinutes) => {
     setTimeWindowMinutesState(w);
     setBrushRangeMs(null);
@@ -259,13 +265,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [meta?.source, meta?.label, autoRefreshEnabled]);
 
-  // Single-pass derived computation, then slice by time window and locked brush range.
   const derived = useMemo(() => rows.map((r) => computeDerivedRow(r, aux)), [rows, aux]);
 
-  // Asmary Online Causal Engine v2.1.0 (zero-dep <50ms causal pass across full dataset).
   const causalResult = useMemo(
-    () => runAsmaryCausalEngineV21(rows, aux, causalConfig),
-    [rows, aux, causalConfig]
+    () =>
+      causalEngineEnabled
+        ? runAsmaryCausalEngineV21(rows, aux, causalConfig)
+        : createIdleCausalResult(causalConfig),
+    [causalEngineEnabled, rows, aux, causalConfig]
   );
 
   const causalByIdx = useMemo(() => {
@@ -275,6 +282,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     return map;
   }, [causalResult.rows]);
+
+  const computeCausalNow = useCallback((): Map<number, CausalRowOutput> => {
+    if (causalEngineEnabled && causalByIdx.size > 0) return causalByIdx;
+    const res = runAsmaryCausalEngineV21(rows, aux, causalConfig);
+    const map = new Map<number, CausalRowOutput>();
+    for (const r of res.rows) map.set(r.idx, r);
+    return map;
+  }, [causalEngineEnabled, causalByIdx, rows, aux, causalConfig]);
 
   const windowedRows = useMemo(
     () => filterRowsByWindow(rows, timeWindowMinutes),
@@ -298,53 +313,110 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return windowedDerived.filter((d) => allowed.has(d.row.idx));
   }, [windowedDerived, windowedRows.length, filteredRows, brushRangeMs]);
 
+  const filteredCausalSummary = useMemo(
+    () =>
+      causalEngineEnabled
+        ? summarizeCausalSubset(
+            filteredRows,
+            causalByIdx,
+            causalResult.summary,
+            causalConfig.apiTolerancePct
+          )
+        : causalResult.summary,
+    [causalEngineEnabled, filteredRows, causalByIdx, causalResult.summary, causalConfig.apiTolerancePct]
+  );
+
   const diagnostics = useMemo(
     () => computeMeterDiagnostics(filteredRows, filteredDerived, aux),
     [filteredRows, filteredDerived, aux]
   );
 
-  const value: AppDataContextValue = {
-    rows,
-    filteredRows,
-    derived,
-    windowedDerived,
-    filteredDerived,
-    diagnostics,
-    meta,
-    aux,
-    setAux,
-    resetAux,
-    causalEngineEnabled,
-    setCausalEngineEnabled,
-    toggleCausalEngine,
-    causalConfig,
-    setCausalConfig,
-    resetCausalConfig,
-    causalResult,
-    causalByIdx,
-    unitSystem,
-    setUnitSystem,
-    themeMode,
-    toggleThemeMode,
-    timeWindowMinutes,
-    setTimeWindowMinutes,
-    brushRangeMs,
-    setBrushRangeMs,
-    clearBrushRange,
-    autoRefreshEnabled,
-    setAutoRefreshEnabled,
-    lastRefreshedAt,
-    refreshNow,
-    isLoading,
-    error,
-    presets,
-    addPreset,
-    deletePreset,
-    connectDefaultLiveSheet,
-    loadSample,
-    loadExcel,
-    loadGoogleSheetUrl,
-  };
+  const value = useMemo<AppDataContextValue>(
+    () => ({
+      rows,
+      filteredRows,
+      derived,
+      windowedDerived,
+      filteredDerived,
+      diagnostics,
+      meta,
+      aux,
+      setAux,
+      resetAux,
+      causalEngineEnabled,
+      setCausalEngineEnabled,
+      toggleCausalEngine,
+      causalConfig,
+      setCausalConfig,
+      resetCausalConfig,
+      causalResult,
+      causalByIdx,
+      filteredCausalSummary,
+      computeCausalNow,
+      unitSystem,
+      setUnitSystem,
+      themeMode,
+      toggleThemeMode,
+      timeWindowMinutes,
+      setTimeWindowMinutes,
+      brushRangeMs,
+      setBrushRangeMs,
+      clearBrushRange,
+      autoRefreshEnabled,
+      setAutoRefreshEnabled,
+      lastRefreshedAt,
+      refreshNow,
+      isLoading,
+      error,
+      presets,
+      addPreset,
+      deletePreset,
+      connectDefaultLiveSheet,
+      loadSample,
+      loadExcel,
+      loadGoogleSheetUrl,
+    }),
+    [
+      rows,
+      filteredRows,
+      derived,
+      windowedDerived,
+      filteredDerived,
+      diagnostics,
+      meta,
+      aux,
+      setAux,
+      resetAux,
+      causalEngineEnabled,
+      toggleCausalEngine,
+      causalConfig,
+      setCausalConfig,
+      resetCausalConfig,
+      causalResult,
+      causalByIdx,
+      filteredCausalSummary,
+      computeCausalNow,
+      unitSystem,
+      themeMode,
+      toggleThemeMode,
+      timeWindowMinutes,
+      setTimeWindowMinutes,
+      brushRangeMs,
+      clearBrushRange,
+      autoRefreshEnabled,
+      lastRefreshedAt,
+      refreshNow,
+      isLoading,
+      error,
+      presets,
+      addPreset,
+      deletePreset,
+      connectDefaultLiveSheet,
+      loadSample,
+      loadExcel,
+      loadGoogleSheetUrl,
+    ]
+  );
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;
 };

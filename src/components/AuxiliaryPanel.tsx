@@ -1,10 +1,10 @@
 /**
- * Auxiliary Input & External Reference Panel - Precision Gray Engineering Workbench (v5.1).
+ * Auxiliary Input & External Reference Panel - Precision Gray Engineering Workbench (v5.2).
  * 4 field-practical, non-circular sections:
  * 1. Laboratory Test Data (External Ground-Truth Anchor: API, Salinity, BS&W, GOR, Bo, Date)
- * 2. Venturi & Pipe Geometry (ISO 5167 presets & spool dimensions)
- * 3. Standard Fluid Densities & Operational Thresholds
- * 4. Causal Engine v2.1.0 Parameters, Formation Switcher & Self-Healing Controls
+ * 2. Zero-Bias Asmary Causal Engine v2.2.0 Parameters, Fluid Basis & Self-Healing Controls
+ * 3. Venturi & Pipe Geometry (ISO 5167 presets & spool dimensions)
+ * 4. Standard Fluid Densities & Operational Thresholds (single Wet-Gas GVF threshold)
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -63,11 +63,27 @@ const Section: React.FC<{ icon: React.ReactNode; title: string; description: str
   </div>
 );
 
-const FORMATION_MODES: { value: CausalFormationMode; label: string }[] = [
-  { value: "auto", label: "Auto-Switch (850 kg/m³)" },
-  { value: "Sarvak", label: "Lock Sarvak (20.3° API)" },
-  { value: "Gadvan", label: "Lock Gadvan (40.7° API)" },
-  { value: "custom", label: "Custom Lab Anchor" },
+const FLUID_BASIS_MODES: { value: CausalFormationMode; label: string; hint: string }[] = [
+  {
+    value: "universal",
+    label: "Universal Physics (Auto-Fluid)",
+    hint: "Zero-bias Standing + Sutton/Papay + McCain EOS auto-calibrated from live telemetry (10°–60° API)",
+  },
+  {
+    value: "lab_anchored",
+    label: "Lab-Anchored Universal",
+    hint: "Universal thermodynamics locked to your Setup Lab API, Salinity, Bo, and GOR",
+  },
+  {
+    value: "Sarvak",
+    label: "Preset: Sarvak (20.3° API)",
+    hint: "Optional regional EOS preset for Sarvak heavy/medium oil",
+  },
+  {
+    value: "Gadvan",
+    label: "Preset: Gadvan (40.7° API)",
+    hint: "Optional regional EOS preset for Gadvan light oil",
+  },
 ];
 
 export const AuxiliaryPanel: React.FC = () => {
@@ -80,7 +96,7 @@ export const AuxiliaryPanel: React.FC = () => {
     causalConfig,
     setCausalConfig,
     resetCausalConfig,
-    causalResult,
+    filteredCausalSummary,
   } = useAppData();
 
   const bind = (key: keyof AuxParams) => ({
@@ -102,7 +118,7 @@ export const AuxiliaryPanel: React.FC = () => {
 
   const derivedLabOil = apiGravityToDensityKgM3(aux.labApiGravity);
   const derivedLabWater = salinityPpmToBrineDensityKgM3(aux.labWaterSalinityPpm);
-  const sum = causalResult.summary;
+  const sum = filteredCausalSummary;
 
   const syncLabDensities = () => {
     setAux((prev) => ({
@@ -128,7 +144,7 @@ export const AuxiliaryPanel: React.FC = () => {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-sm font-bold uppercase tracking-wide text-[#102a43] dark:text-slate-100">External Lab Anchors &amp; Meter Parameters</h2>
-          <p className="text-xs text-[#52606d] dark:text-slate-400">Enter independent wellhead/separator lab measurements, Venturi spool geometry, and Causal Engine v2.1 inputs.</p>
+          <p className="text-xs text-[#52606d] dark:text-slate-400">Enter independent wellhead/separator lab measurements, Venturi spool geometry, and Zero-Bias Causal Engine v2.2 inputs.</p>
         </div>
         <button onClick={resetAux} className="flex items-center gap-1.5 rounded-sm border border-[#cbd2d9] bg-white px-2.5 py-1 text-xs font-medium text-[#334e68] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-200"><RotateCcw size={12} /> Reset Defaults</button>
       </div>
@@ -136,7 +152,7 @@ export const AuxiliaryPanel: React.FC = () => {
       <Section
         icon={<Beaker size={14} />}
         title="Laboratory Test Data (External Ground-Truth Anchor)"
-        description="Directly drives External Lab Benchmark, Measured GOR, Bo drift audit, and Causal Engine Custom/Lab-Prior mode"
+        description="Directly drives External Lab Benchmark, Measured GOR, Bo drift audit, and Lab-Anchored Universal PVT mode"
         extra={
           <button
             type="button"
@@ -160,8 +176,8 @@ export const AuxiliaryPanel: React.FC = () => {
 
       <Section
         icon={<Cpu size={14} />}
-        title="Asmary Causal Engine v2.1.0 Parameters &amp; Self-Healing Controls"
-        description="Configure formation mode, sliding-window Huber-MAP solver, Column 19 water self-healing, and LKG spike guard"
+        title="Asmary Zero-Bias Causal Engine v2.2.0 Controls"
+        description="Field-agnostic Universal Physics (Standing + Sutton/Papay + McCain), sliding-window Huber-MAP solver, Col 19 self-healing & LKG guard"
         extra={
           <div className="flex items-center gap-2">
             <button
@@ -180,19 +196,19 @@ export const AuxiliaryPanel: React.FC = () => {
               onClick={resetCausalConfig}
               className="flex items-center gap-1 rounded-sm border border-[#cbd2d9] bg-white px-2 py-1 text-[10.5px] font-medium text-[#334e68] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-200"
             >
-              <RotateCcw size={11} /> v2.1 Defaults
+              <RotateCcw size={11} /> v2.2 Defaults
             </button>
           </div>
         }
       >
         <div className="space-y-3">
-          {/* Formation Mode Selector */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-[#52606d] dark:text-slate-400">Formation Mode:</span>
-            {FORMATION_MODES.map((m) => (
+            <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-[#52606d] dark:text-slate-400">Fluid Basis:</span>
+            {FLUID_BASIS_MODES.map((m) => (
               <button
                 key={m.value}
                 type="button"
+                title={m.hint}
                 onClick={() => setCausalConfig((prev) => ({ ...prev, formationMode: m.value }))}
                 className={`rounded-sm border px-2.5 py-1 text-[11px] font-medium transition ${
                   causalConfig.formationMode === m.value
@@ -205,7 +221,6 @@ export const AuxiliaryPanel: React.FC = () => {
             ))}
           </div>
 
-          {/* Safety & Self-Healing Toggles */}
           <div className="flex flex-wrap gap-4 rounded-sm border border-[#e4e7ec] bg-[#f8fafc] px-3 py-2 text-xs dark:border-slate-700 dark:bg-[#1a2028]">
             <label className="flex cursor-pointer items-center gap-1.5 text-[#102a43] dark:text-slate-200">
               <input
@@ -232,30 +247,29 @@ export const AuxiliaryPanel: React.FC = () => {
                 onChange={(e) => setCausalConfig((prev) => ({ ...prev, useLabAnchorPrior: e.target.checked }))}
                 className="accent-[#0f766e]"
               />
-              <span>Override ρo/ρw with Lab Test Anchor</span>
+              <span>Anchor Universal Fluid to Setup Lab Data</span>
             </label>
           </div>
 
-          {/* Numeric Solver Inputs */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <NumberField {...bindCausalNum("windowMinutes", "Causal Window (min)")} />
             <NumberField {...bindCausalNum("huberFScalePct", "Huber f_scale (%)")} />
-            <NumberField {...bindCausalNum("wetGasGvfThresholdPct", "Wet-Gas Hold GVF (%)")} />
             <NumberField {...bindCausalNum("lkgMaxErrPct", "LKG Guard Max Err (%)")} />
-            <NumberField {...bindCausalNum("formationSwitchRhoKgM3", "Auto-Switch ρo (kg/m³)")} />
             <NumberField {...bindCausalNum("apiTolerancePct", "API 20.3 Pass Band (%)")} />
           </div>
 
-          {/* Live Engine Diagnostics Summary Strip */}
-          {sum.rowCount > 0 && (
+          {causalEngineEnabled && sum.rowCount > 0 ? (
             <div className="space-y-1.5 rounded-sm border border-[#cbd2d9] bg-[#f4f6f9] p-2.5 text-[11px] dark:border-slate-700 dark:bg-[#1a2028]">
               <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[#102a43] dark:text-slate-200">
                 <span>
-                  Active: <strong>{sum.dominantFormation}</strong> · Healthy Pass: <strong>{sum.rawHealthyPassPct.toFixed(1)}% → {sum.guardedHealthyPassPct.toFixed(1)}%</strong> · MAE: <strong>{sum.rawHealthyMaePct.toFixed(2)}% → {sum.guardedHealthyMaePct.toFixed(2)}%</strong>
+                  Basis: <strong>{sum.dominantFluidBasis}</strong> · Healthy Pass: <strong>{sum.rawHealthyPassPct.toFixed(1)}% → {sum.guardedHealthyPassPct.toFixed(1)}%</strong> · MAE: <strong>{sum.rawHealthyMaePct.toFixed(2)}% → {sum.guardedHealthyMaePct.toFixed(2)}%</strong>
                 </span>
                 <span className="text-[#52606d] dark:text-slate-400">
                   Fingerprint: <strong>{sum.datasetFingerprint}</strong> · LKG Clamps: <strong>{sum.lkgClampedCount}</strong>
                 </span>
+              </div>
+              <div className="font-mono text-[10.5px] text-[#334e68] dark:text-slate-300">
+                Fluid Profile ({sum.fluidProfile.sourceLabel}): <strong>{sum.fluidProfile.apiGravity.toFixed(1)}° API</strong> · γg = <strong>{sum.fluidProfile.gasSg.toFixed(3)}</strong> · ρo_sc = <strong>{sum.fluidProfile.rhoOilScKgM3.toFixed(0)} kg/m³</strong> · ρw_sc = <strong>{sum.fluidProfile.rhoWaterScKgM3.toFixed(0)} kg/m³</strong>
               </div>
               <div className="flex items-center gap-1.5 text-[#0f766e] dark:text-teal-300">
                 <ShieldCheck size={13} />
@@ -267,6 +281,10 @@ export const AuxiliaryPanel: React.FC = () => {
                   <span>{sum.outOfCalibrationWarning}</span>
                 </div>
               )}
+            </div>
+          ) : (
+            <div className="rounded-sm border border-dashed border-[#cbd2d9] bg-[#f8fafc] px-3 py-2 text-[11px] text-[#52606d] dark:border-slate-700 dark:bg-[#1a2028] dark:text-slate-400">
+              Engine v2.2 is currently idle (0 ms overhead). Toggle <strong>Engine v2.2: ON</strong> in the top bar or above to inspect live Zero-Bias fluid inference and guarded mass-balance KPIs.
             </div>
           )}
         </div>
@@ -310,7 +328,7 @@ export const AuxiliaryPanel: React.FC = () => {
       <Section
         icon={<Droplets size={14} />}
         title="Standard Fluid Densities &amp; Operational Thresholds"
-        description="Reference densities for API MPMS 20.3 mass-balance fallback and wet-gas regime alert limit"
+        description="Reference densities for API MPMS 20.3 mass-balance fallback and unified Wet-Gas GVF hold/alert limit"
       >
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <NumberField {...bind("rhoOilStd")} def={{ key: "rhoOilStd", label: "Std oil density (kg/m³)" }} />

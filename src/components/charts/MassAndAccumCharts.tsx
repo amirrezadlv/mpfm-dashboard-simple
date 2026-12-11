@@ -1,7 +1,7 @@
 /**
- * MPFM Extended Log Channel Charts (v4.4.1 + Causal Engine v2.1.0 non-destructive overlay):
+ * MPFM Extended Log Channel Charts (v4.4.1 + Zero-Bias Causal Engine v2.2.0 overlay):
  * 1. Cumulative Produced Volumes (Std. Accum. Oil / Water / Gas with trapezoidal fallback
- *    + Engine v2.1 corrected cumulative Oil/Water & allocation delta when enabled)
+ *    + Engine v2.2 corrected cumulative Oil/Water & allocation delta when enabled)
  * 2. Phase Mass Flowrate Breakdown & Std-vs-Act Total Mass Conservation Check (t/d)
  *    using symmetric paired totals from DerivedRow (pvt.ts) for 100% parity with API 20.3 QC.
  *
@@ -20,7 +20,7 @@ import {
   Legend,
 } from "recharts";
 import type { DerivedRow } from "../../lib/pvt";
-import { CHART, TOOLTIP_STYLE } from "../../lib/theme";
+import { getChartTheme } from "../../lib/theme";
 import { downsample, formatTimeLabelForSpan } from "../../lib/downsample";
 import { BBL_TO_M3, FT3_TO_M3 } from "../../lib/units";
 import { useAppData } from "../../context/AppDataContext";
@@ -28,10 +28,11 @@ import ChartCard from "../ChartCard";
 import { AxisUnitHeader } from "./AxisUnitHeader";
 
 export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem, causalEngineEnabled, causalByIdx } = useAppData();
+  const { unitSystem, themeMode, causalEngineEnabled, causalByIdx } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const isSi = unitSystem === "si";
   const liqFactor = isSi ? BBL_TO_M3 : 1;
-  const gasFactor = isSi ? FT3_TO_M3 / 1000 : 1 / 1000; // scf -> kSm3 (SI) or MSCF (Field/Mixed)
+  const gasFactor = isSi ? FT3_TO_M3 / 1000 : 1 / 1000;
   const liqUnit = isSi ? "Sm³" : "SBBL";
   const gasUnit = isSi ? "kSm³" : "MSCF";
 
@@ -41,7 +42,12 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
       : 0;
 
   const { chartData, usingMeterAccum, deltaOilDisp, deltaWatDisp } = useMemo(() => {
-    const hasMeterAccum = data.some((d) => d.row.stdAccumOil !== null && d.row.stdAccumOil > 0);
+    const hasMeterAccum = data.some(
+      (d) =>
+        (d.row.stdAccumOil !== null && d.row.stdAccumOil > 0) ||
+        (d.row.stdAccumWater !== null && d.row.stdAccumWater > 0) ||
+        (d.row.stdAccumGas !== null && d.row.stdAccumGas > 0)
+    );
     let integOil = 0;
     let integWat = 0;
     let integGas = 0;
@@ -86,7 +92,7 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
       };
     });
 
-    const ds = downsample(fullSeries.map((pt, i) => ({ ...pt, _i: i })));
+    const ds = downsample(fullSeries);
     return {
       chartData: ds,
       usingMeterAccum: hasMeterAccum,
@@ -103,43 +109,43 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
           ? `Direct MPFM accumulator channels: Std. Accum. Oil/Water (${liqUnit}) & Gas (${gasUnit})`
           : `Time-integrated cumulative volumes: Oil/Water (${liqUnit}) & Gas (${gasUnit})`) +
         (causalEngineEnabled
-          ? ` · Engine v2.1 ΔOil: ${deltaOilDisp >= 0 ? "+" : ""}${deltaOilDisp} ${liqUnit}, ΔWater: ${deltaWatDisp >= 0 ? "+" : ""}${deltaWatDisp} ${liqUnit}`
+          ? ` · Engine v2.2 ΔOil: ${deltaOilDisp >= 0 ? "+" : ""}${deltaOilDisp} ${liqUnit}, ΔWater: ${deltaWatDisp >= 0 ? "+" : ""}${deltaWatDisp} ${liqUnit}`
           : "")
       }
     >
       <ResponsiveContainer width="100%" height={295}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>
-          <CartesianGrid stroke={CHART.grid} strokeDasharray="3 3" vertical={false} />
-          <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+          <CartesianGrid stroke={colors.grid} strokeDasharray="3 3" vertical={false} />
+          <XAxis dataKey="t" stroke={colors.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
           <YAxis
             yAxisId="liq"
-            stroke={CHART.axis}
+            stroke={colors.axis}
             fontSize={11.5}
             tickMargin={5}
             width={64}
-            label={<AxisUnitHeader text={liqUnit} color={CHART.axis} align="left" />}
+            label={<AxisUnitHeader text={liqUnit} color={colors.axis} align="left" />}
           />
           <YAxis
             yAxisId="gas"
             orientation="right"
-            stroke={CHART.gas}
+            stroke={colors.gas}
             fontSize={11.5}
             tickMargin={5}
             width={60}
-            label={<AxisUnitHeader text={gasUnit} color={CHART.gas} align="right" />}
+            label={<AxisUnitHeader text={gasUnit} color={colors.gas} align="right" />}
           />
-          <Tooltip contentStyle={TOOLTIP_STYLE} />
+          <Tooltip contentStyle={tooltipStyle} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "6px" }} />
-          <Area yAxisId="liq" type="monotone" dataKey="cumOil" name={`Cum. Oil (${liqUnit})`} stroke={CHART.oil} fill={CHART.oil} fillOpacity={0.14} strokeWidth={1.85} />
-          <Area yAxisId="liq" type="monotone" dataKey="cumWater" name={`Cum. Water (${liqUnit})`} stroke={CHART.water} fill={CHART.water} fillOpacity={0.12} strokeWidth={1.85} />
+          <Area yAxisId="liq" type="monotone" dataKey="cumOil" name={`Cum. Oil (${liqUnit})`} stroke={colors.oil} fill={colors.oil} fillOpacity={0.14} strokeWidth={1.85} />
+          <Area yAxisId="liq" type="monotone" dataKey="cumWater" name={`Cum. Water (${liqUnit})`} stroke={colors.water} fill={colors.water} fillOpacity={0.12} strokeWidth={1.85} />
           {causalEngineEnabled && (
             <>
               <Line
                 yAxisId="liq"
                 type="monotone"
                 dataKey="cumOilCorr"
-                name={`Engine v2.1 Cum. Oil (${liqUnit})`}
-                stroke={CHART.teal}
+                name={`Engine v2.2 Cum. Oil (${liqUnit})`}
+                stroke={colors.teal}
                 strokeWidth={2}
                 strokeDasharray="5 3"
                 dot={false}
@@ -149,8 +155,8 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
                 yAxisId="liq"
                 type="monotone"
                 dataKey="cumWaterCorr"
-                name={`Engine v2.1 Cum. Water (${liqUnit})`}
-                stroke={CHART.purple}
+                name={`Engine v2.2 Cum. Water (${liqUnit})`}
+                stroke={colors.purple}
                 strokeWidth={2}
                 strokeDasharray="5 3"
                 dot={false}
@@ -158,7 +164,7 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
               />
             </>
           )}
-          <Line yAxisId="gas" type="monotone" dataKey="cumGasDisp" name={`Cum. Gas (${gasUnit})`} stroke={CHART.gas} strokeWidth={1.85} dot={false} />
+          <Line yAxisId="gas" type="monotone" dataKey="cumGasDisp" name={`Cum. Gas (${gasUnit})`} stroke={colors.gas} strokeWidth={1.85} dot={false} />
         </ComposedChart>
       </ResponsiveContainer>
     </ChartCard>
@@ -166,13 +172,20 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
 };
 
 export const MassBalanceChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const { themeMode } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
       : 0;
 
   const { chartData, hasMassChannels } = useMemo(() => {
-    const hasMass = data.some((d) => d.row.stdOilMass !== null && d.row.stdOilMass > 0);
+    const hasMass = data.some(
+      (d) =>
+        (d.row.stdOilMass !== null && d.row.stdOilMass > 0) ||
+        (d.row.stdWaterMass !== null && d.row.stdWaterMass > 0) ||
+        (d.row.stdGasMass !== null && d.row.stdGasMass > 0)
+    );
     const ds = downsample(data).map((d) => {
       const oilT = (d.row.stdOilMass ?? 0) / 1000;
       const watT = (d.row.stdWaterMass ?? 0) / 1000;
@@ -201,21 +214,21 @@ export const MassBalanceChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
       ) : (
         <ResponsiveContainer width="100%" height={295}>
           <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>
-            <CartesianGrid stroke={CHART.grid} strokeDasharray="3 3" vertical={false} />
-            <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+            <CartesianGrid stroke={colors.grid} strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="t" stroke={colors.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
             <YAxis
-              stroke={CHART.axis}
+              stroke={colors.axis}
               fontSize={11.5}
               tickMargin={5}
               width={60}
-              label={<AxisUnitHeader text="t/d" color={CHART.axis} align="left" />}
+              label={<AxisUnitHeader text="t/d" color={colors.axis} align="left" />}
             />
-            <Tooltip contentStyle={TOOLTIP_STYLE} />
+            <Tooltip contentStyle={tooltipStyle} />
             <Legend wrapperStyle={{ fontSize: 12, paddingTop: "6px" }} />
-            <Area type="monotone" dataKey="oilT" name="Std. Oil Mass (t/d)" stroke={CHART.oil} fill={CHART.oil} fillOpacity={0.12} strokeWidth={1.6} />
-            <Area type="monotone" dataKey="watT" name="Std. Water Mass (t/d)" stroke={CHART.water} fill={CHART.water} fillOpacity={0.1} strokeWidth={1.6} />
-            <Line type="monotone" dataKey="stdTotT" name="Total Std. Mass (t/d)" stroke={CHART.navyLine} strokeWidth={1.85} dot={false} />
-            <Line type="monotone" dataKey="actTotT" name="Total Act. Mass (t/d)" stroke={CHART.gas} strokeWidth={1.6} strokeDasharray="4 3" dot={false} />
+            <Area type="monotone" dataKey="oilT" name="Std. Oil Mass (t/d)" stroke={colors.oil} fill={colors.oil} fillOpacity={0.12} strokeWidth={1.6} />
+            <Area type="monotone" dataKey="watT" name="Std. Water Mass (t/d)" stroke={colors.water} fill={colors.water} fillOpacity={0.1} strokeWidth={1.6} />
+            <Line type="monotone" dataKey="stdTotT" name="Total Std. Mass (t/d)" stroke={colors.navyLine} strokeWidth={1.85} dot={false} />
+            <Line type="monotone" dataKey="actTotT" name="Total Act. Mass (t/d)" stroke={colors.gas} strokeWidth={1.6} strokeDasharray="4 3" dot={false} />
           </ComposedChart>
         </ResponsiveContainer>
       )}
