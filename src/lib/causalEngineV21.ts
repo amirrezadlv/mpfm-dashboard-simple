@@ -135,6 +135,7 @@ export interface CausalRowOutput {
   /** (mAct - mStdCorr) / mStdCorr * 100 — aligned with pvt.ts massBalanceErrorPct */
   guardedMassErrPct: number;
   qoCorrectedSbpd: number;
+  qwHealedSbpd: number;
   qwCorrectedSbpd: number;
   qgCorrectedScfd: number;
   wcCorrectedPct: number;
@@ -254,6 +255,7 @@ export function evalUniversalBlackOilPvt(
   const x = 0.0125 * api - 0.00091 * tF;
   let rsScfStb = sgG * Math.pow(Math.max(0.01, (pPsia / 18.2 + 1.4) * Math.pow(10, x)), 1.2048);
   if (typeof labGorScfBbl === "number" && Number.isFinite(labGorScfBbl) && labGorScfBbl > 0) {
+    // Cap dissolved gas so Rs never exceeds total producing lab GOR
     rsScfStb = Math.min(rsScfStb, labGorScfBbl);
   }
   const rsSm3Sm3 = Math.max(0.0, rsScfStb * SCF_BBL_TO_SM3_SM3);
@@ -289,7 +291,7 @@ export function evalUniversalBlackOilPvt(
 /**
  * Self-calibrating causal fluid profile inference from dataset telemetry (zero hardcoded fields).
  * Uses implied standard densities (`stdMass / stdVol`) when available, falling back to
- * line-density + thermal/shrinkage inversion, then user Setup `aux` defaults.
+ * thermodynamic line-density inversion (3-iter Standing fixed-point), then user Setup `aux` defaults.
  */
 export function inferFieldAgnosticFluidProfile(
   rows: MpfmRow[],
@@ -329,12 +331,14 @@ export function inferFieldAgnosticFluidProfile(
     };
   }
 
+  // DEFAULT: "universal" (Auto-Fluid Inference from well telemetry — zero regional bias!)
   const impliedRhoO: number[] = [];
   const impliedRhoW: number[] = [];
   const impliedRhoG: number[] = [];
   const lineRhoOEstSc: number[] = [];
   const lineRhoWEstSc: number[] = [];
 
+  // Pass 1: collect direct mass/vol ratios for oil, water, and gas
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     const qo = safeFinite(r.stdOil, 0);
@@ -356,13 +360,28 @@ export function inferFieldAgnosticFluidProfile(
       const rg = mG / (qg * FT3_TO_M3);
       if (rg > 0.65 && rg < 1.65) impliedRhoG.push(rg);
     }
-    if (r.oilDensity > 600 && r.oilDensity < 1030) {
-      const boEst = qo > 5 && r.actOil > qo * 0.98 && r.actOil < qo * 2.2 ? r.actOil / qo : 1.0 + Math.max(0, r.temperatureC - 15) * 0.0008;
-      const roEst = r.oilDensity * clamp(boEst, 1.0, 1.8);
-      if (roEst > 680 && roEst < 1040) lineRhoOEstSc.push(roEst);
-    }
     if (r.waterDensity > 970 && r.waterDensity < 1280) {
       lineRhoWEstSc.push(r.waterDensity * (1.0 + Math.max(0, r.temperatureC - 15) * 0.0003));
+    }
+  }
+
+  const medRhoG = median(impliedRhoG);
+  const provisionalGasSg = clamp((Number.isFinite(medRhoG) ? medRhoG : labRhoG) / 1.225, 0.55, 1.35);
+
+  // Pass 2: thermodynamic line-density -> stock-tank inversion:
+  // rho_o_sc = rho_o_line * Bo - Rs * rho_g_sc (3 fixed-point Standing iterations, independent of biased stdOil)
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (r.oilDensity > 580 && r.oilDensity < 1030) {
+      const pB = Math.max(1.0, safeFinite(r.pressureBara, 10.0));
+      const tC = safeFinite(r.temperatureC, 45.0);
+      let rhoEst = clamp(r.oilDensity * 1.05, 680, 1020);
+      for (let it = 0; it < 3; it++) {
+        const apiEst = clamp(densityKgM3ToApi(rhoEst), 8.0, 65.0);
+        const u = evalUniversalBlackOilPvt(pB, tC, apiEst, provisionalGasSg, 1050);
+        rhoEst = clamp(r.oilDensity * u.bo - u.rsSm3Sm3 * u.rhoGSc, 680, 1040);
+      }
+      if (rhoEst > 680 && rhoEst < 1040) lineRhoOEstSc.push(rhoEst);
     }
   }
 
@@ -370,7 +389,6 @@ export function inferFieldAgnosticFluidProfile(
   const medLineRhoO = median(lineRhoOEstSc);
   const medRhoW = median(impliedRhoW);
   const medLineRhoW = median(lineRhoWEstSc);
-  const medRhoG = median(impliedRhoG);
 
   const rhoOSc = config.useLabAnchorPrior
     ? labRhoO
@@ -490,6 +508,7 @@ function solveCausalWindowMapZeroDep(
       const mGf = safeFinite(qgFree[i], 0) * rhoG[i];
       const mW = qwS * rhoW[i];
       const mS = Math.max(mO + mGd + mGf + mW, 1e-6);
+      // IRLS objective residual r = (mS - mA) / mA * 100 (Jacobian signs j0, j1, j2 match r directly)
       const r = ((mS - mA) / mA) * 100.0;
       const absR = Math.abs(r);
       const w = absR <= fScale ? 1.0 : fScale / absR;
@@ -597,6 +616,7 @@ export function auditAndHealWaterColumn(
     medRelMis > guard.max_col19_vs_wc_rel_mismatch &&
     medAbsMis > guard.min_col19_abs_mismatch_sbpd;
 
+  // Guard: If mass-derived brine density IS healthy (980..1280), do NOT overwrite clean water unless mismatch is extreme (>60%)
   const shouldHeal =
     enableSelfHeal &&
     (rhoCorrupt || (!hasMassCheck && wcCorrupt) || (wcCorrupt && Number.isFinite(medRelMis) && medRelMis > 0.6));
@@ -621,7 +641,8 @@ export function auditAndHealWaterColumn(
     if (wc < 95 && qOil > 0) {
       qH = (qOil * wc) / (100 - wc);
     } else if (mW > 0) {
-      qH = mW / (rhoWLine * BBL_TO_M3);
+      // Convert standard mass using estimated standard brine density (rhoWLine * Bw ~ 1.02)
+      qH = mW / (rhoWLine * 1.02 * BBL_TO_M3);
     } else {
       qH = Math.max(0, safeFinite(r.stdWater, 0));
     }
@@ -750,6 +771,7 @@ export function summarizeCausalSubset(
   let cumOilRaw = 0;
   let cumOilCorr = 0;
   let cumWatRaw = 0;
+  let cumWatHealed = 0;
   let cumWatCorr = 0;
 
   let prevRow: MpfmRow | null = null;
@@ -773,6 +795,7 @@ export function summarizeCausalSubset(
       cumOilRaw += 0.5 * (safeFinite(prevRow.stdOil) + safeFinite(r.stdOil)) * dtDay;
       cumOilCorr += 0.5 * (prevOut.qoCorrectedSbpd + o.qoCorrectedSbpd) * dtDay;
       cumWatRaw += 0.5 * (safeFinite(prevRow.stdWater) + safeFinite(r.stdWater)) * dtDay;
+      cumWatHealed += 0.5 * (prevOut.qwHealedSbpd + o.qwHealedSbpd) * dtDay;
       cumWatCorr += 0.5 * (prevOut.qwCorrectedSbpd + o.qwCorrectedSbpd) * dtDay;
     }
     prevRow = r;
@@ -795,8 +818,9 @@ export function summarizeCausalSubset(
     cumOilCorrSbbl: cumOilCorr,
     cumOilDeltaSbbl: cumOilCorr - cumOilRaw,
     cumWaterRawSbbl: cumWatRaw,
+    cumWaterHealedSbbl: cumWatHealed,
     cumWaterCorrSbbl: cumWatCorr,
-    cumWaterDeltaSbbl: cumWatCorr - cumWatRaw,
+    cumWaterDeltaSbbl: cumWatCorr - cumWatHealed,
   };
 }
 
@@ -817,7 +841,10 @@ export function runAsmaryCausalEngineV21(
     SENSOR_FAULT_HOLD: 0,
   };
 
+  // 1. Physics Column-Integrity Guard (Col 19 self-healing with low-WC false-positive guard)
   const colAudit = auditAndHealWaterColumn(rows, config.enableColumn19SelfHeal);
+
+  // 2. Field-Agnostic Fluid Profile Inference (Zero regional hardcoding in default "universal" mode!)
   const fluidProfile = inferFieldAgnosticFluidProfile(rows, colAudit.qwHealedSbpd, aux, config);
 
   const pBara = rows.map((r) => Math.max(1.0, safeFinite(r.pressureBara, 10.0)));
@@ -844,9 +871,11 @@ export function runAsmaryCausalEngineV21(
     );
     mActTot[i] = pair.mActTot;
     mStdRawTot[i] = pair.mStdRawTot;
+    // Aligned strictly with pvt.ts: (Actual - Standard) / Standard * 100
     rawErrArr[i] = pair.mStdRawTot > 1e-6 ? ((pair.mActTot - pair.mStdRawTot) / pair.mStdRawTot) * 100.0 : 0.0;
   }
 
+  // 3. Per-row PVT tables (Universal Physics default vs opt-in Regional Preset)
   const boArr = new Array<number>(n);
   const rsArr = new Array<number>(n);
   const bwArr = new Array<number>(n);
@@ -867,6 +896,7 @@ export function runAsmaryCausalEngineV21(
       const rs = Math.max(0.0, evalBilinear(c.Rs, p, t));
       const eg = Math.max(0.5, evalBilinear(c.Eg, p, t));
       const rhoWLine = Math.max(950.0, evalBilinear(c.rho_w_kgm3, p, t));
+      // Use preset brine ratio when not overridden, else McCain thermal ratio relative to user's rW
       const bw = config.useLabAnchorPrior
         ? evalUniversalBlackOilPvt(p, t, fluidProfile.apiGravity, fluidProfile.gasSg, fluidProfile.rhoWaterScKgM3).bw
         : clamp(presetSpec.rho_w_sc_kgm3 / rhoWLine, 0.99, 1.08);
@@ -899,6 +929,7 @@ export function runAsmaryCausalEngineV21(
     }
   }
 
+  // Line-to-line out-of-calibration warning ONLY if user explicitly picked a regional preset that disagrees with observed line oil density
   let outOfCalibrationWarning: string | null = null;
   if (presetSpec) {
     const medP = median(pBara);
@@ -910,6 +941,7 @@ export function runAsmaryCausalEngineV21(
     }
   }
 
+  // 4. 5-State Fault Isolation State Machine (Strictly Causal, Elapsed-Minutes Timing)
   const sm = ENGINE_SPEC_V22.fault_isolation_state_machine;
   const wetGasThreshold = clamp(safeFinite(aux.wetGasGvfThreshold, 95.0), 50.0, 99.9);
   const dpSamples = rows.map((r) => Math.abs(safeFinite(r.differentialPressure, 0))).filter((v) => v > 0);
@@ -923,12 +955,14 @@ export function runAsmaryCausalEngineV21(
     const wc = safeFinite(r.stdWatercut, 0);
     const gvf = safeFinite(r.actGVF, 0);
 
+    // State 1: SHUT_IN_HOLD (only apply 40 mbar dP floor if dP channel is in mbar, not bar)
     const lowDp = dpLooksLikeMbar && Math.abs(dpVal) < sm.shut_in_min_dp_mbar;
     if (mActTot[i] < sm.shut_in_min_m_act_kgd || lowDp) {
       states[i] = "SHUT_IN_HOLD";
       continue;
     }
 
+    // State 2: SENSOR_FAULT_HOLD (Roxar water-continuous WC > 55% frozen conductivity over >= 15 elapsed minutes)
     let frozenCond = false;
     if (wc > sm.frozen_conductivity_min_wc_pct && cond > sm.frozen_conductivity_min_sm) {
       let cMin = cond;
@@ -958,11 +992,13 @@ export function runAsmaryCausalEngineV21(
       continue;
     }
 
+    // State 3: WET_GAS_HOLD (unified with Setup aux.wetGasGvfThreshold)
     if (gvf > wetGasThreshold) {
       states[i] = "WET_GAS_HOLD";
       continue;
     }
 
+    // State 4: TRANSIENT_HOLD (choke jump, emulsion flip, or spike glitch)
     let isTransient = false;
     if (i > 0) {
       const prev = rows[i - 1];
@@ -984,6 +1020,7 @@ export function runAsmaryCausalEngineV21(
     states[i] = isTransient ? "TRANSIENT_HOLD" : "ACTIVE_PVT_CAL";
   }
 
+  // 5. Causal Sliding-Window Huber-MAP + CUSUM + LKG Spike Guard (True Elapsed-Minutes Window)
   const winMinutes = Math.max(2.0, safeFinite(config.windowMinutes, 15.0));
   const lkgMaxErr = Math.max(2.0, safeFinite(config.lkgMaxErrPct, 10.0));
   const opt = ENGINE_SPEC_V22.causal_optimizer;
@@ -1016,6 +1053,7 @@ export function runAsmaryCausalEngineV21(
     const mW = qwSM3d * rhoWScArr[t];
     const mG = qgTotSM3d * rhoGScArr[t];
     const mS = mO + mW + mG;
+    // Aligned with pvt.ts: (mAct - mStd) / mStd * 100
     const errT = mS > 1e-6 ? ((mActTot[t] - mS) / mS) * 100.0 : 0.0;
 
     let qoSbpd = qoSM3d / BBL_TO_M3;
@@ -1056,6 +1094,7 @@ export function runAsmaryCausalEngineV21(
       rawMassErrPct: rawErrArr[t],
       guardedMassErrPct: guardedErr,
       qoCorrectedSbpd: qoSbpd,
+      qwHealedSbpd: colAudit.qwHealedSbpd[t],
       qwCorrectedSbpd: qwSbpd,
       qgCorrectedScfd: qgCorrScfd,
       wcCorrectedPct: wcCorr,
@@ -1096,6 +1135,7 @@ export function runAsmaryCausalEngineV21(
         sNeg = 0.0;
       }
 
+      // True elapsed-minutes sliding window (works identically on 10-sec, 1-min, or 10-min logs!)
       const cutoffMin = mins[t] - winMinutes;
       while (healthyBuf.length > 2 && mins[healthyBuf[0]] < cutoffMin) {
         healthyBuf.shift();
@@ -1123,6 +1163,7 @@ export function runAsmaryCausalEngineV21(
     }
   }
 
+  // 6. Compute Summary KPIs & Separate Raw vs Healed vs Corrected Cumulative Volumes
   const tol = clamp(safeFinite(config.apiTolerancePct, 1.5), 0.1, 25.0);
   let healthyCount = 0;
   let rawPass = 0;
