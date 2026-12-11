@@ -22,7 +22,7 @@ import {
   Brush,
 } from "recharts";
 import type { DerivedRow } from "../../lib/pvt";
-import { CHART, TOOLTIP_STYLE } from "../../lib/theme";
+import { getChartTheme } from "../../lib/theme";
 import {
   downsample,
   formatTimeLabelForSpan,
@@ -38,7 +38,8 @@ const numFormatter = (v: unknown): string => (typeof v === "number" ? String(rou
 const numFormatter3 = (v: unknown): string => (typeof v === "number" ? String(round(v, 3)) : String(v ?? ""));
 
 export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem } = useAppData();
+  const { unitSystem, themeMode } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const isSi = unitSystem === "si";
   const liqFactor = isSi ? BBL_TO_M3 : 1;
   const liqUnit = isSi ? "Sm³/d" : "bbl/d";
@@ -63,37 +64,37 @@ export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ dat
     >
       <ResponsiveContainer width="100%" height={305}>
         <LineChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>
-          <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
-          <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+          <CartesianGrid stroke={colors.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
+          <XAxis dataKey="t" stroke={colors.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
           <YAxis
-            stroke={CHART.axis}
+            stroke={colors.axis}
             fontSize={11.5}
             tickMargin={5}
             width={62}
-            label={<AxisUnitHeader text={liqUnit} color={CHART.axis} align="left" />}
+            label={<AxisUnitHeader text={liqUnit} color={colors.axis} align="left" />}
           />
-          <Tooltip contentStyle={TOOLTIP_STYLE} />
+          <Tooltip contentStyle={tooltipStyle} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
           <Line
             type="monotone"
             dataKey="actual"
             name={`Act. Oil Rate (${liqUnit})`}
-            stroke={CHART.navyLine}
+            stroke={colors.navyLine}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 3.2, fill: CHART.navyLine, strokeWidth: 0 }}
-            activeDot={{ r: 5, fill: CHART.navyLine, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 3.2, fill: colors.navyLine, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: colors.navyLine, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
           <Line
             type="monotone"
             dataKey="standard"
             name={`Std. Oil Rate (${liqUnit})`}
-            stroke={CHART.oil}
+            stroke={colors.oil}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 3.2, fill: CHART.oil, strokeWidth: 0 }}
-            activeDot={{ r: 5, fill: CHART.oil, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 3.2, fill: colors.oil, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: colors.oil, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
         </LineChart>
@@ -103,7 +104,8 @@ export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ dat
 };
 
 export const PressureQuartileChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem } = useAppData();
+  const { unitSystem, themeMode } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const isSi = unitSystem === "si";
   const isField = unitSystem === "oilfield";
   const liqFactor = isSi ? BBL_TO_M3 : 1;
@@ -142,32 +144,32 @@ export const PressureQuartileChart: React.FC<{ data: DerivedRow[] }> = ({ data }
     >
       <ResponsiveContainer width="100%" height={305}>
         <BarChart data={chartData} margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>
-          <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
-          <XAxis dataKey="label" stroke={CHART.axis} fontSize={11.5} tickMargin={5} />
+          <CartesianGrid stroke={colors.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
+          <XAxis dataKey="label" stroke={colors.axis} fontSize={11.5} tickMargin={5} />
           <YAxis
             yAxisId="rate"
-            stroke={CHART.axis}
+            stroke={colors.axis}
             fontSize={11.5}
             tickMargin={5}
             width={62}
-            label={<AxisUnitHeader text={liqUnit} color={CHART.axis} align="left" />}
+            label={<AxisUnitHeader text={liqUnit} color={colors.axis} align="left" />}
           />
           <YAxis
             yAxisId="pct"
             orientation="right"
-            stroke={CHART.accent}
+            stroke={colors.accent}
             fontSize={11.5}
             tickMargin={5}
             width={52}
             domain={[0, 100]}
-            label={<AxisUnitHeader text="%" color={CHART.accent} align="right" />}
+            label={<AxisUnitHeader text="%" color={colors.accent} align="right" />}
           />
-          <Tooltip contentStyle={TOOLTIP_STYLE} formatter={numFormatter} />
+          <Tooltip contentStyle={tooltipStyle} formatter={numFormatter} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
-          <Bar yAxisId="rate" dataKey="oil" name={`Avg Std. Oil (${liqUnit})`} fill={CHART.oil} radius={[3, 3, 0, 0]} maxBarSize={36} />
-          <Bar yAxisId="rate" dataKey="water" name={`Avg Std. Water (${liqUnit})`} fill={CHART.water} radius={[3, 3, 0, 0]} maxBarSize={36} />
-          <Bar yAxisId="pct" dataKey="wc" name="Avg Watercut (%)" fill={CHART.purple} radius={[3, 3, 0, 0]} maxBarSize={36} />
-          <Bar yAxisId="pct" dataKey="gvf" name="Avg GVF (%)" fill={CHART.teal} radius={[3, 3, 0, 0]} maxBarSize={36} />
+          <Bar yAxisId="rate" dataKey="oil" name={`Avg Std. Oil (${liqUnit})`} fill={colors.oil} radius={[3, 3, 0, 0]} maxBarSize={36} />
+          <Bar yAxisId="rate" dataKey="water" name={`Avg Std. Water (${liqUnit})`} fill={colors.water} radius={[3, 3, 0, 0]} maxBarSize={36} />
+          <Bar yAxisId="pct" dataKey="wc" name="Avg Watercut (%)" fill={colors.purple} radius={[3, 3, 0, 0]} maxBarSize={36} />
+          <Bar yAxisId="pct" dataKey="gvf" name="Avg GVF (%)" fill={colors.teal} radius={[3, 3, 0, 0]} maxBarSize={36} />
         </BarChart>
       </ResponsiveContainer>
     </ChartCard>
@@ -175,7 +177,8 @@ export const PressureQuartileChart: React.FC<{ data: DerivedRow[] }> = ({ data }
 };
 
 export const VenturiMomentumChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { brushRangeMs, setBrushRangeMs } = useAppData();
+  const { themeMode, brushRangeMs, setBrushRangeMs } = useAppData();
+  const { colors, tooltipStyle } = getChartTheme(themeMode);
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
@@ -218,32 +221,32 @@ export const VenturiMomentumChart: React.FC<{ data: DerivedRow[] }> = ({ data })
     >
       <ResponsiveContainer width="100%" height={310}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>
-          <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
-          <XAxis dataKey="t" stroke={CHART.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
+          <CartesianGrid stroke={colors.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
+          <XAxis dataKey="t" stroke={colors.axis} fontSize={11.5} tickMargin={5} minTickGap={34} />
           <YAxis
             yAxisId="dp"
-            stroke={CHART.accent}
+            stroke={colors.accent}
             fontSize={11.5}
             tickMargin={5}
             width={66}
-            label={<AxisUnitHeader text="ΔP (mbar)" color={CHART.accent} align="left" />}
+            label={<AxisUnitHeader text="ΔP (mbar)" color={colors.accent} align="left" />}
           />
           <YAxis
             yAxisId="v"
             orientation="right"
-            stroke={CHART.gas}
+            stroke={colors.gas}
             fontSize={11.5}
             tickMargin={5}
             width={56}
-            label={<AxisUnitHeader text="m/s" color={CHART.gas} align="right" />}
+            label={<AxisUnitHeader text="m/s" color={colors.gas} align="right" />}
           />
-          <Tooltip contentStyle={TOOLTIP_STYLE} formatter={numFormatter3} />
+          <Tooltip contentStyle={tooltipStyle} formatter={numFormatter3} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
           <Brush
             dataKey="t"
             height={20}
-            stroke={CHART.accent}
-            fill={CHART.brushFill}
+            stroke={colors.accent}
+            fill={colors.brushFill}
             travellerWidth={8}
             startIndex={startIndex}
             endIndex={endIndex}
@@ -254,11 +257,11 @@ export const VenturiMomentumChart: React.FC<{ data: DerivedRow[] }> = ({ data })
             type="monotone"
             dataKey="dpInferred"
             name="Inferred Venturi ΔP (mbar)"
-            stroke={CHART.accent}
+            stroke={colors.accent}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 3, fill: CHART.accent, strokeWidth: 0 }}
-            activeDot={{ r: 5, fill: CHART.accent, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 3, fill: colors.accent, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: colors.accent, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
           <Line
@@ -266,11 +269,11 @@ export const VenturiMomentumChart: React.FC<{ data: DerivedRow[] }> = ({ data })
             type="monotone"
             dataKey="dpMeasured"
             name="Measured dP (mbar)"
-            stroke={CHART.purple}
+            stroke={colors.purple}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 2.8, fill: CHART.purple, strokeWidth: 0 }}
-            activeDot={{ r: 4.5, fill: CHART.purple, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 2.8, fill: colors.purple, strokeWidth: 0 }}
+            activeDot={{ r: 4.5, fill: colors.purple, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
           <Line
@@ -278,11 +281,11 @@ export const VenturiMomentumChart: React.FC<{ data: DerivedRow[] }> = ({ data })
             type="monotone"
             dataKey="vMix"
             name="Mixture Velocity (m/s)"
-            stroke={CHART.navyLine}
+            stroke={colors.navyLine}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 3, fill: CHART.navyLine, strokeWidth: 0 }}
-            activeDot={{ r: 5, fill: CHART.navyLine, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 3, fill: colors.navyLine, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: colors.navyLine, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
           <Line
@@ -290,11 +293,11 @@ export const VenturiMomentumChart: React.FC<{ data: DerivedRow[] }> = ({ data })
             type="monotone"
             dataKey="vSl"
             name="Superficial Liquid Vel. (m/s)"
-            stroke={CHART.water}
+            stroke={colors.water}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 3, fill: CHART.water, strokeWidth: 0 }}
-            activeDot={{ r: 5, fill: CHART.water, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 3, fill: colors.water, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: colors.water, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
           <Line
@@ -302,11 +305,11 @@ export const VenturiMomentumChart: React.FC<{ data: DerivedRow[] }> = ({ data })
             type="monotone"
             dataKey="vSg"
             name="Superficial Gas Vel. (m/s)"
-            stroke={CHART.gas}
+            stroke={colors.gas}
             strokeWidth={0}
             legendType="circle"
-            dot={{ r: 3, fill: CHART.gas, strokeWidth: 0 }}
-            activeDot={{ r: 5, fill: CHART.gas, stroke: "#fff", strokeWidth: 1.5 }}
+            dot={{ r: 3, fill: colors.gas, strokeWidth: 0 }}
+            activeDot={{ r: 5, fill: colors.gas, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
         </ComposedChart>

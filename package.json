@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:qc": "node scripts/run-causal-qc.mjs"
   },
   "dependencies": {
     "@types/papaparse": "^5.5.2",
