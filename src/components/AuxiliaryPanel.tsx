@@ -202,12 +202,14 @@ export const AuxiliaryPanel: React.FC = () => {
         }
       >
         <div className="space-y-3">
+          {/* Fluid Basis Mode Selector */}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-[#52606d] dark:text-slate-400">Fluid Basis:</span>
             {FLUID_BASIS_MODES.map((m) => (
               <button
                 key={m.value}
                 type="button"
+                aria-pressed={causalConfig.formationMode === m.value}
                 title={m.hint}
                 onClick={() => setCausalConfig((prev) => ({ ...prev, formationMode: m.value }))}
                 className={`rounded-sm border px-2.5 py-1 text-[11px] font-medium transition ${
@@ -221,6 +223,7 @@ export const AuxiliaryPanel: React.FC = () => {
             ))}
           </div>
 
+          {/* Safety & Self-Healing Toggles */}
           <div className="flex flex-wrap gap-4 rounded-sm border border-[#e4e7ec] bg-[#f8fafc] px-3 py-2 text-xs dark:border-slate-700 dark:bg-[#1a2028]">
             <label className="flex cursor-pointer items-center gap-1.5 text-[#102a43] dark:text-slate-200">
               <input
@@ -251,6 +254,7 @@ export const AuxiliaryPanel: React.FC = () => {
             </label>
           </div>
 
+          {/* Numeric Solver Inputs (Wet-Gas GVF threshold unified in Section 4) */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <NumberField {...bindCausalNum("windowMinutes", "Causal Window (min)")} />
             <NumberField {...bindCausalNum("huberFScalePct", "Huber f_scale (%)")} />
@@ -258,6 +262,7 @@ export const AuxiliaryPanel: React.FC = () => {
             <NumberField {...bindCausalNum("apiTolerancePct", "API 20.3 Pass Band (%)")} />
           </div>
 
+          {/* Live Engine Diagnostics Summary Strip */}
           {causalEngineEnabled && sum.rowCount > 0 ? (
             <div className="space-y-1.5 rounded-sm border border-[#cbd2d9] bg-[#f4f6f9] p-2.5 text-[11px] dark:border-slate-700 dark:bg-[#1a2028]">
               <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[#102a43] dark:text-slate-200">

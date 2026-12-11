@@ -85,6 +85,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
 
   const [exportOpen, setExportOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const exportTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!exportOpen) return;
@@ -94,7 +95,19 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setExportOpen(false);
+      if (e.key === "Escape") {
+        setExportOpen(false);
+        exportTriggerRef.current?.focus();
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+        const items = Array.from(exportMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+        if (items.length === 0) return;
+        e.preventDefault();
+        const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+        if (e.key === "Home") items[0].focus();
+        else if (e.key === "End") items[items.length - 1].focus();
+        else if (e.key === "ArrowDown") items[(idx + 1) % items.length].focus();
+        else items[(idx - 1 + items.length) % items.length].focus();
+      }
     };
     document.addEventListener("mousedown", handleOutsideClick);
     document.addEventListener("keydown", handleKeyDown);
@@ -130,6 +143,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
+        {/* Causal Engine v2.2 Master Toggle */}
         {rows.length > 0 && (
           <button
             onClick={toggleCausalEngine}
@@ -160,6 +174,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
           </button>
         )}
 
+        {/* 1-Click Connect Live MPFM Sheet */}
         <button
           onClick={() => void connectDefaultLiveSheet()}
           disabled={isLoading}
@@ -174,6 +189,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
           <span>{isPrimaryConnected ? "Live Sheet Connected" : "Connect Live Sheet"}</span>
         </button>
 
+        {/* Unit System Switch */}
         <div className="flex items-center rounded-sm border border-[#cbd2d9] bg-white p-0.5 text-[11px] dark:border-slate-600 dark:bg-[#262f3a]">
           {UNIT_OPTIONS.map((opt) => {
             const active = unitSystem === opt.value;
@@ -194,6 +210,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
           })}
         </div>
 
+        {/* Time Window Selector */}
         {rows.length > 0 && (
           <div className="flex items-center rounded-sm border border-[#cbd2d9] bg-white p-0.5 text-[11px] dark:border-slate-600 dark:bg-[#262f3a]">
             <span className="hidden items-center gap-1 px-1.5 text-[#52606d] dark:text-slate-400 sm:flex">
@@ -218,6 +235,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
           </div>
         )}
 
+        {/* Active Brush Lock Indicator */}
         {brushRangeMs && (
           <button
             onClick={clearBrushRange}
@@ -232,6 +250,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
           </button>
         )}
 
+        {/* Live Polling Controls */}
         {isLiveSheet && (
           <div className="flex items-center gap-1 rounded-sm border border-[#15803d]/40 bg-[#15803d]/10 px-2 py-1 text-[11px] text-[#15803d] dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300">
             <button
@@ -258,9 +277,11 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
           </div>
         )}
 
+        {/* Multi-Mode CSV Export Menu */}
         {filteredDerived.length > 0 && (
           <div ref={exportMenuRef} className="relative">
             <button
+              ref={exportTriggerRef}
               onClick={() => setExportOpen((o) => !o)}
               aria-expanded={exportOpen}
               aria-haspopup="menu"
@@ -325,6 +346,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
           </div>
         )}
 
+        {/* Light Gray / Control-Room Charcoal Switch */}
         <button
           onClick={toggleThemeMode}
           className="rounded-sm border border-[#cbd2d9] bg-white p-1.5 text-[#334e68] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-200"
@@ -334,6 +356,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
           {themeMode === "light" ? <Moon size={13} /> : <Sun size={13} />}
         </button>
 
+        {/* Dataset Status Chip */}
         <div className="hidden items-center gap-1.5 rounded-sm border border-[#cbd2d9] bg-white px-2.5 py-1 font-mono text-[11px] text-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-300 xl:flex">
           <Radio size={12} className={rows.length > 0 ? "text-[#15803d] animate-pulse-slow" : "text-[#9aa5b1]"} />
           {rows.length > 0 ? (
