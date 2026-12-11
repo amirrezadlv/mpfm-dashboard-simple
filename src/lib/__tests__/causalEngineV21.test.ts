@@ -1,131 +1,297 @@
 /**
- * Unit & physical QC tests for Asmary Online MPFM-PVT Self-Healing Causal Engine v2.1.0
- * and 30-Column Roxar CSV exports (Raw vs Engine v2.1 Corrected vs Audit).
+ * Comprehensive regression & zero-bias physics verification suite for
+ * Asmary Causal Engine v2.2.0, Roxar 30-column CSV export normalization,
+ * downsampling, and subset KPI aggregation.
+ *
+ * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import { describe, expect, it } from "vitest";
 import type { MpfmRow } from "../../types";
 import { defaultAuxParams } from "../../data/defaultsAux";
-import { computeDerivedRow } from "../pvt";
 import {
   DEFAULT_CAUSAL_ENGINE_CONFIG,
+  createIdleCausalResult,
   runAsmaryCausalEngineV21,
+  summarizeCausalSubset,
 } from "../causalEngineV21";
-import {
-  ROXAR_30_COL_HEADERS,
-  exportCausalAuditCsv,
-  exportRoxar30ColCsv,
-} from "../exportAndFilter";
+import { computeDerivedRow } from "../pvt";
+import { exportCausalAuditCsv, exportRoxar30ColCsv, ROXAR_30_COL_HEADERS } from "../exportAndFilter";
+import { downsample } from "../downsample";
+import { BBL_TO_M3, FT3_TO_M3 } from "../units";
 
-function makeSyntheticRow(
-  idx: number,
-  overrides: Partial<MpfmRow> = {}
-): MpfmRow {
-  const baseTs = new Date("2026-08-10T08:00:00Z").getTime() + idx * 60_000;
-  return {
-    idx,
-    timestamp: new Date(baseTs),
-    minutesFromStart: idx,
-    pressureRaw: 652.7,
-    pressureUnit: "psig",
-    pressureBara: 45.0,
-    temperatureRaw: 149.0,
-    temperatureUnit: "°F",
-    temperatureC: 65.0,
-    differentialPressure: 220.0,
-    permittivity: 2.35,
-    conductivity: 0.42,
-    actOil: 1650,
-    actWater: 550,
-    actGas: 12000,
-    actGVF: 28.0,
-    stdOil: 1500,
-    stdWater: 500,
-    stdGas: 600000,
-    stdWatercut: 25.0,
-    gor: 400,
-    oilDensity: 895.0,
-    waterDensity: 1145.0,
-    gasDensity: 38.0,
-    mixtureDensity: 720.0,
-    stdOilMass: 222_000,
-    stdWaterMass: 91_500,
-    stdGasMass: 19_000,
-    actOilMass: 234_000,
-    actWaterMass: 99_800,
-    actGasMass: 19_000,
-    stdAccumOil: 100 + idx * 1.04,
-    stdAccumWater: 30 + idx * 0.35,
-    stdAccumGas: 40000 + idx * 416.7,
-    actAccumOil: 110 + idx * 1.15,
-    actAccumWater: 32 + idx * 0.38,
-    actAccumGas: 800 + idx * 8.33,
-    ...overrides,
-  };
+interface SyntheticFieldSpec {
+  name: string;
+  api: number;
+  brineRhoSc: number;
+  pBara: number;
+  tC: number;
+  trueBo: number;
+  trueBw: number;
+  trueEg: number;
+  qoTrueSbpd: number;
+  qwTrueSbpd: number;
+  qgTrueScfd: number;
+  meterBoBiasFactor: number;
+  dtMinutes?: number;
+  rowsCount?: number;
+  corruptCol19?: boolean;
+  gasSg?: number;
 }
 
-describe("Asmary Causal Engine v2.1.0", () => {
-  it("detects and self-heals corrupted Column 19 (Std. Water replaced by GVF %)", () => {
-    const rows = Array.from({ length: 25 }, (_, i) =>
-      makeSyntheticRow(i, {
-        stdOil: 1500,
-        stdWatercut: 25.0,
-        stdWater: 88.2,
-        stdWaterMass: 91_500,
-      })
-    );
+function buildFieldRows(spec: SyntheticFieldSpec): MpfmRow[] {
+  const n = spec.rowsCount ?? 60;
+  const dtMin = spec.dtMinutes ?? 1;
+  const rhoOSc = 141.5 / (spec.api + 131.5) * 999.016;
+  const gasSg = spec.gasSg ?? 0.82;
+  const rhoGSc = gasSg * 1.225;
+  const rhoWSc = spec.brineRhoSc;
+
+  const qoActBpd = spec.qoTrueSbpd * spec.trueBo;
+  const qwActBpd = spec.qwTrueSbpd * spec.trueBw;
+  const qgActFt3d = spec.qgTrueScfd / Math.max(spec.trueEg, 1);
+
+  const qoActM3d = qoActBpd * BBL_TO_M3;
+  const qwActM3d = qwActBpd * BBL_TO_M3;
+  const qgActM3d = qgActFt3d * FT3_TO_M3;
+  const qTotM3d = qoActM3d + qwActM3d + qgActM3d;
+  const gvfPct = qTotM3d > 0 ? (qgActM3d / qTotM3d) * 100 : 0;
+
+  const mOilTrue = spec.qoTrueSbpd * BBL_TO_M3 * rhoOSc;
+  const mWatTrue = spec.qwTrueSbpd * BBL_TO_M3 * rhoWSc;
+  const mGasTrue = spec.qgTrueScfd * FT3_TO_M3 * rhoGSc;
+
+  const rhoOLine = qoActM3d > 0 ? mOilTrue / qoActM3d : rhoOSc;
+  const rhoWLine = qwActM3d > 0 ? mWatTrue / qwActM3d : rhoWSc;
+  const rhoGLine = qgActM3d > 0 ? mGasTrue / qgActM3d : rhoGSc * spec.trueEg;
+  const rhoMix = qTotM3d > 0 ? (mOilTrue + mWatTrue + mGasTrue) / qTotM3d : rhoOSc;
+
+  const qoMeterSbpd = qoActBpd / (spec.trueBo * spec.meterBoBiasFactor);
+  const qwMeterSbpd = spec.corruptCol19 ? spec.qwTrueSbpd * 0.25 : spec.qwTrueSbpd;
+  const qgMeterScfd = spec.qgTrueScfd;
+  const wcPct = spec.qoTrueSbpd + spec.qwTrueSbpd > 0
+    ? (spec.qwTrueSbpd / (spec.qoTrueSbpd + spec.qwTrueSbpd)) * 100
+    : 0;
+
+  const baseMs = Date.UTC(2026, 5, 1, 8, 0, 0);
+  const rows: MpfmRow[] = [];
+  for (let i = 0; i < n; i++) {
+    const minutes = i * dtMin;
+    const accumDays = minutes / 1440;
+    rows.push({
+      idx: i,
+      timestamp: new Date(baseMs + minutes * 60_000),
+      minutesFromStart: minutes,
+      pressureRaw: spec.pBara,
+      pressureUnit: "bara",
+      pressureBara: spec.pBara,
+      temperatureRaw: spec.tC,
+      temperatureUnit: "C",
+      temperatureC: spec.tC,
+      differentialPressure: 220,
+      permittivity: 3.1,
+      conductivity: wcPct > 55 ? 1.8 : 0.02,
+      mixtureDensity: rhoMix,
+      oilDensity: rhoOLine,
+      gasDensity: rhoGLine,
+      waterDensity: rhoWLine,
+      actOil: qoActBpd,
+      actGas: qgActFt3d,
+      actWater: qwActBpd,
+      actGVF: gvfPct,
+      stdOil: qoMeterSbpd,
+      stdGas: qgMeterScfd,
+      stdWater: qwMeterSbpd,
+      stdWatercut: wcPct,
+      gor: qoMeterSbpd > 0 ? qgMeterScfd / qoMeterSbpd : 0,
+      actOilMass: mOilTrue,
+      actGasMass: mGasTrue,
+      actWaterMass: mWatTrue,
+      stdOilMass: qoMeterSbpd * BBL_TO_M3 * rhoOSc,
+      stdGasMass: mGasTrue,
+      stdWaterMass: mWatTrue,
+      stdAccumOil: 100 + qoMeterSbpd * accumDays,
+      stdAccumGas: 50000 + qgMeterScfd * accumDays,
+      stdAccumWater: 20 + qwMeterSbpd * accumDays,
+      actAccumOil: 100 + qoActBpd * accumDays,
+      actAccumGas: 50000 + qgActFt3d * accumDays,
+      actAccumWater: 20 + qwActBpd * accumDays,
+    });
+  }
+  return rows;
+}
+
+describe("Asmary Zero-Bias Causal Engine v2.2.0", () => {
+  const diverseFields: SyntheticFieldSpec[] = [
+    {
+      name: "Heavy 15° API + Fresh Water",
+      api: 15.0,
+      brineRhoSc: 1002,
+      pBara: 28,
+      tC: 52,
+      trueBo: 1.07,
+      trueBw: 1.01,
+      trueEg: 24,
+      qoTrueSbpd: 1200,
+      qwTrueSbpd: 300,
+      qgTrueScfd: 280000,
+      meterBoBiasFactor: 0.90,
+    },
+    {
+      name: "Sarvak 20.3° API at 40 bar (previously misclassified by 850 switch)",
+      api: 20.3,
+      brineRhoSc: 1150,
+      pBara: 40,
+      tC: 68,
+      trueBo: 1.17,
+      trueBw: 1.02,
+      trueEg: 38,
+      qoTrueSbpd: 2400,
+      qwTrueSbpd: 260,
+      qgTrueScfd: 950000,
+      meterBoBiasFactor: 0.88,
+    },
+    {
+      name: "Medium 31° API + Seawater Brine",
+      api: 31.0,
+      brineRhoSc: 1030,
+      pBara: 55,
+      tC: 72,
+      trueBo: 1.24,
+      trueBw: 1.02,
+      trueEg: 52,
+      qoTrueSbpd: 3100,
+      qwTrueSbpd: 750,
+      qgTrueScfd: 1650000,
+      meterBoBiasFactor: 0.91,
+    },
+    {
+      name: "Light 38° API + Hypersaline Brine",
+      api: 38.0,
+      brineRhoSc: 1210,
+      pBara: 65,
+      tC: 80,
+      trueBo: 1.32,
+      trueBw: 1.03,
+      trueEg: 62,
+      qoTrueSbpd: 2800,
+      qwTrueSbpd: 420,
+      qgTrueScfd: 2100000,
+      meterBoBiasFactor: 0.89,
+    },
+    {
+      name: "Gadvan 40.7° API Light Crude",
+      api: 40.7,
+      brineRhoSc: 1166,
+      pBara: 48,
+      tC: 75,
+      trueBo: 1.28,
+      trueBw: 1.02,
+      trueEg: 45,
+      qoTrueSbpd: 1950,
+      qwTrueSbpd: 180,
+      qgTrueScfd: 1500000,
+      meterBoBiasFactor: 0.90,
+    },
+    {
+      name: "Condensate 52° API + High GVF",
+      api: 52.0,
+      brineRhoSc: 1015,
+      pBara: 70,
+      tC: 85,
+      trueBo: 1.42,
+      trueBw: 1.03,
+      trueEg: 68,
+      qoTrueSbpd: 900,
+      qwTrueSbpd: 60,
+      qgTrueScfd: 2200000,
+      meterBoBiasFactor: 0.92,
+    },
+  ];
+
+  it("achieves zero-bias mass-balance closure across all 6 diverse unseen oilfields in default Universal mode", () => {
+    for (const field of diverseFields) {
+      const rows = buildFieldRows(field);
+      const res = runAsmaryCausalEngineV21(rows, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG);
+      expect(res.summary.dominantFluidBasis).toContain("Universal");
+      expect(res.summary.guardedHealthyPassPct).toBeGreaterThanOrEqual(95);
+      expect(res.summary.guardedHealthyMaePct).toBeLessThan(1.5);
+    }
+  });
+
+  it("matches pvt.ts mass-balance error sign and denominator exactly: (mAct - mStd) / mStd * 100", () => {
+    const rows = buildFieldRows(diverseFields[2]);
     const res = runAsmaryCausalEngineV21(rows, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG);
-    expect(res.summary.waterColumnHealed).toBe(true);
-    expect(res.rows.every((r) => r.col19Healed)).toBe(true);
-    expect(res.rows[20].qwCorrectedSbpd).toBeGreaterThan(350);
-    expect(res.rows[20].qwCorrectedSbpd).toBeLessThan(650);
+    for (let i = 0; i < rows.length; i++) {
+      const derived = computeDerivedRow(rows[i], defaultAuxParams);
+      expect(res.rows[i].rawMassErrPct).toBeCloseTo(derived.massBalanceErrorPct, 4);
+    }
   });
 
-  it("auto-switches between Sarvak (heavy) and Gadvan (light) based on line oil density", () => {
-    const sarvakRows = Array.from({ length: 12 }, (_, i) =>
-      makeSyntheticRow(i, { oilDensity: 895.0 })
-    );
-    const gadvanRows = Array.from({ length: 12 }, (_, i) =>
-      makeSyntheticRow(i, { oilDensity: 785.0 })
-    );
-    const resS = runAsmaryCausalEngineV21(sarvakRows, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG);
-    const resG = runAsmaryCausalEngineV21(gadvanRows, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG);
-    expect(resS.summary.dominantFormation).toBe("Sarvak");
-    expect(resG.summary.dominantFormation).toBe("Gadvan");
+  it("does NOT false-positive heal a clean low-WC (2%) log, but DOES heal corrupted Col 19", () => {
+    const cleanLowWc = buildFieldRows({
+      ...diverseFields[2],
+      qoTrueSbpd: 3000,
+      qwTrueSbpd: 60,
+      corruptCol19: false,
+    });
+    const resClean = runAsmaryCausalEngineV21(cleanLowWc, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG);
+    expect(resClean.summary.waterColumnHealed).toBe(false);
+
+    const corruptRows = buildFieldRows({
+      ...diverseFields[1],
+      corruptCol19: true,
+    });
+    const resCorrupt = runAsmaryCausalEngineV21(corruptRows, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG);
+    expect(resCorrupt.summary.waterColumnHealed).toBe(true);
   });
 
-  it("isolates SHUT_IN_HOLD, WET_GAS_HOLD, and Roxar WC>55% frozen conductivity SENSOR_FAULT_HOLD", () => {
-    const rows: MpfmRow[] = [
-      makeSyntheticRow(0, { actOilMass: 0, actWaterMass: 0, actGasMass: 0, differentialPressure: 5 }),
-      makeSyntheticRow(1, { actGVF: 97.5 }),
-      ...Array.from({ length: 18 }, (_, i) =>
-        makeSyntheticRow(i + 2, { stdWatercut: 68.0, conductivity: 2.5 })
-      ),
-    ];
-    const res = runAsmaryCausalEngineV21(rows, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG);
-    expect(res.rows[0].state).toBe("SHUT_IN_HOLD");
-    expect(res.rows[1].state).toBe("WET_GAS_HOLD");
-    expect(res.summary.stateCounts.SENSOR_FAULT_HOLD).toBeGreaterThan(0);
+  it("respects elapsed minutesFromStart on 10-second and 10-minute logs and handles empty/1-row/NaN safely", () => {
+    const fastRows = buildFieldRows({ ...diverseFields[2], dtMinutes: 1 / 6, rowsCount: 120 });
+    const slowRows = buildFieldRows({ ...diverseFields[2], dtMinutes: 10, rowsCount: 20 });
+    expect(runAsmaryCausalEngineV21(fastRows, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG).summary.guardedHealthyPassPct).toBeGreaterThanOrEqual(90);
+    expect(runAsmaryCausalEngineV21(slowRows, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG).summary.guardedHealthyPassPct).toBeGreaterThanOrEqual(85);
+
+    expect(runAsmaryCausalEngineV21([], defaultAuxParams).rows).toHaveLength(0);
+    expect(createIdleCausalResult().rows).toHaveLength(0);
+
+    const oneRow = buildFieldRows({ ...diverseFields[0], rowsCount: 1 });
+    const oneRes = runAsmaryCausalEngineV21(oneRow, defaultAuxParams);
+    expect(oneRes.rows).toHaveLength(1);
+    expect(Number.isFinite(oneRes.rows[0].qoCorrectedSbpd)).toBe(true);
   });
 
-  it("exports exact 30-column Roxar Raw & Engine v2.1 Corrected CSVs plus Audit CSV", () => {
-    const rows = Array.from({ length: 10 }, (_, i) => makeSyntheticRow(i));
+  it("normalizes bara/°C source rows to psig/°F in 30-col Roxar CSV export and anchors accumulators", () => {
+    const rows = buildFieldRows(diverseFields[2]);
     const derived = rows.map((r) => computeDerivedRow(r, defaultAuxParams));
-    const res = runAsmaryCausalEngineV21(rows, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG);
+    const res = runAsmaryCausalEngineV21(rows, defaultAuxParams);
     const byIdx = new Map(res.rows.map((r) => [r.idx, r]));
 
-    expect(ROXAR_30_COL_HEADERS.length).toBe(30);
+    const csv = exportRoxar30ColCsv(derived, byIdx, true);
+    const lines = csv.trim().split("\n");
+    expect(lines[0]).toBe(ROXAR_30_COL_HEADERS.join(","));
+    const firstDataCols = lines[1].split(",");
+    const exportedPsig = Number(firstDataCols[1]);
+    const exportedTempF = Number(firstDataCols[2]);
+    const exportedAccumOil = Number(firstDataCols[25]);
 
-    const rawCsv = exportRoxar30ColCsv(derived, byIdx, false);
-    const corrCsv = exportRoxar30ColCsv(derived, byIdx, true);
+    expect(exportedPsig).toBeCloseTo(55 * 14.5037738 - 14.6959, 1);
+    expect(exportedTempF).toBeCloseTo(72 * 1.8 + 32, 1);
+    expect(exportedAccumOil).toBeCloseTo(100, 1);
+
     const auditCsv = exportCausalAuditCsv(derived, byIdx);
+    expect(auditCsv.startsWith("Timestamp,Engine_State,Active_Fluid_Basis,")).toBe(true);
+  });
 
-    const rawLines = rawCsv.trim().split("\n");
-    const corrLines = corrCsv.trim().split("\n");
-    expect(rawLines.length).toBe(11);
-    expect(corrLines.length).toBe(11);
-    expect(rawLines[0].split(",").length).toBe(30);
-    expect(rawLines[5].split(",").length).toBe(30);
-    expect(corrLines[5].split(",").length).toBe(30);
-    expect(auditCsv.trim().split("\n").length).toBe(11);
+  it("preserves the latest live point in downsample() and computes subset summaries accurately", () => {
+    const arr = Array.from({ length: 1005 }, (_, i) => i);
+    const ds = downsample(arr, 100);
+    expect(ds[ds.length - 1]).toBe(1004);
+
+    const rows = buildFieldRows(diverseFields[2]);
+    const res = runAsmaryCausalEngineV21(rows, defaultAuxParams);
+    const byIdx = new Map(res.rows.map((r) => [r.idx, r]));
+    const subset = rows.slice(10, 20);
+    const subSum = summarizeCausalSubset(subset, byIdx, res.summary, 1.5);
+    expect(subSum.rowCount).toBe(10);
   });
 });

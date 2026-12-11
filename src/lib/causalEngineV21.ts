@@ -1,13 +1,19 @@
 /**
- * Asmary Field Services - Online MPFM-PVT Self-Healing Causal Engine (v2.1.0)
- * TypeScript zero-dependency port verified bit-for-bit against Test 06 Python/SciPy.
+ * Asmary Field Services - Zero-Bias Online MPFM-PVT Self-Healing Causal Engine (v2.2.0)
  *
- * Includes:
- * 1. Physics Column-Integrity Guard (auto-heals Col 19 Std. GVF % corruption via WC)
- * 2. 5-State Fault Isolation (SHUT_IN, SENSOR_FAULT w/ Roxar WC>55%, WET_GAS, TRANSIENT, ACTIVE_PVT_CAL)
- * 3. Strictly Causal Auto-Formation Switcher (Sarvak / Gadvan / Custom Lab Anchor + 3-min hysteresis)
- * 4. Analytical 3x3 Gauss-Newton IRLS Huber-MAP Solver + CUSUM Jump Detector + LKG Spike Guard
- * 5. Full 30-Column Consistent Reconstructed Outputs + Content Fingerprint Deduplication
+ * Upgraded from v2.1.0 to eliminate regional field bias (Sarvak/Gadvan hardcoding):
+ * 1. DEFAULT "universal" mode: Field-agnostic Standing (1947) Bo/Rs + Sutton/Papay real-gas Z/Eg
+ *    + McCain Bw(P,T), continuously valid from 10° to 60° API and 0 to 300,000 ppm brine,
+ *    with causal self-calibrating fluid inference (API, gas SG, brine density) from healthy telemetry.
+ * 2. "lab_anchored" mode: Locks user's Setup Lab Test Data (API, Salinity, Lab Bo, Lab GOR)
+ *    directly into universal thermodynamics with zero regional EOS leakage.
+ * 3. Opt-in Regional Presets ("Sarvak", "Gadvan"): Strictly optional, never forced as default.
+ * 4. Hardened Engineering QC:
+ *    - Mass-balance error sign & denominator strictly aligned with pvt.ts: (mAct - mStd) / mStd * 100
+ *    - True elapsed-minutes (`minutesFromStart`) for sliding windows, frozen-sensor lookback, & CUSUM dwell
+ *    - Low-WC false-positive guard on Col 19 water self-healing
+ *    - Full NaN / invalid-Date / partial-mass / dP-unit / LKG-gas-consistency protection
+ *    - Subset summary aggregator (`summarizeCausalSubset`) for Brush & Time-Window parity
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -17,6 +23,7 @@ import { BBL_TO_M3, FT3_TO_M3 } from "./units";
 
 const M3_TO_FT3 = 1 / FT3_TO_M3;
 const BARA_TO_PSI = 14.5037738;
+const SCF_BBL_TO_SM3_SM3 = 0.178107606679;
 
 export interface FormationSpec {
   api_gravity: number;
@@ -34,19 +41,19 @@ export interface FormationSpec {
   };
 }
 
-export const ENGINE_SPEC_V21 = {
-  schema_version: "2.1.0",
+export const ENGINE_SPEC_V22 = {
+  schema_version: "2.2.0",
   api_mpms_20_3_tolerance_pct: 1.5,
   column_integrity_guard: {
     brine_rho_w_sc_min_kgm3: 980.0,
-    brine_rho_w_sc_max_kgm3: 1260.0,
-    max_col19_vs_wc_rel_mismatch: 0.2,
+    brine_rho_w_sc_max_kgm3: 1280.0,
+    max_col19_vs_wc_rel_mismatch: 0.25,
+    min_col19_abs_mismatch_sbpd: 10.0,
   },
   fault_isolation_state_machine: {
     shut_in_min_m_act_kgd: 100.0,
     shut_in_min_dp_mbar: 40.0,
-    wet_gas_gvf_threshold_pct: 95.0,
-    frozen_sensor_window_minutes: 15,
+    frozen_sensor_window_minutes: 15.0,
     frozen_conductivity_min_wc_pct: 55.0,
     frozen_conductivity_min_sm: 0.05,
     emulsion_flip_wc_jump_pct: 25.0,
@@ -56,26 +63,25 @@ export const ENGINE_SPEC_V21 = {
     lkg_spike_guard_max_err_pct: 10.0,
   },
   causal_optimizer: {
-    window_minutes: 15,
+    window_minutes: 15.0,
     huber_f_scale_pct: 1.5,
     max_irls_iterations: 8,
     cusum_slack_pct: 0.8,
     cusum_threshold_pct: 4.5,
-    cusum_min_dwell_healthy_minutes: 6,
+    cusum_min_dwell_healthy_minutes: 6.0,
     theta_bounds: {
       k_bo: [0.78, 1.25] as [number, number],
-      k_rho_o: [0.82, 1.18] as [number, number],
-      k_bw: [0.78, 1.22] as [number, number],
+      k_rho_o: [0.85, 1.15] as [number, number],
+      k_bw: [0.85, 1.15] as [number, number],
     },
     prior_sigma: {
       k_bo: 0.08,
       k_rho_o: 0.03,
-      k_bw: 0.06,
+      k_bw: 0.05,
     },
-    formation_switch_rho_o_threshold_kgm3: 850.0,
-    formation_switch_hysteresis_minutes: 3,
   },
-  formations: {
+  /** Opt-in regional EOS presets (never used unless explicitly selected by engineer). */
+  regional_presets: {
     Sarvak: {
       api_gravity: 20.293,
       gas_sg: 0.9147,
@@ -110,24 +116,23 @@ export const ENGINE_SPEC_V21 = {
 };
 
 export const DEFAULT_CAUSAL_ENGINE_CONFIG: CausalEngineConfig = {
-  formationMode: "auto",
+  formationMode: "universal",
   useLabAnchorPrior: false,
   enableColumn19SelfHeal: true,
   enableLkgSpikeGuard: true,
   windowMinutes: 15,
   huberFScalePct: 1.5,
-  wetGasGvfThresholdPct: 95.0,
   lkgMaxErrPct: 10.0,
-  formationSwitchRhoKgM3: 850.0,
-  formationSwitchHysteresisMin: 3,
   apiTolerancePct: 1.5,
 };
 
 export interface CausalRowOutput {
   idx: number;
   state: CausalFaultState;
-  activeFormation: string;
+  activeFluidBasis: string;
+  /** (mAct - mStdRaw) / mStdRaw * 100 — aligned with pvt.ts massBalanceErrorPct */
   rawMassErrPct: number;
+  /** (mAct - mStdCorr) / mStdCorr * 100 — aligned with pvt.ts massBalanceErrorPct */
   guardedMassErrPct: number;
   qoCorrectedSbpd: number;
   qwCorrectedSbpd: number;
@@ -147,6 +152,15 @@ export interface CausalRowOutput {
   col19Healed: boolean;
 }
 
+export interface InferredFluidProfile {
+  sourceLabel: string;
+  apiGravity: number;
+  gasSg: number;
+  rhoOilScKgM3: number;
+  rhoWaterScKgM3: number;
+  rhoGasScKgM3: number;
+}
+
 export interface CausalEngineSummary {
   rowCount: number;
   healthyCount: number;
@@ -156,7 +170,8 @@ export interface CausalEngineSummary {
   rawHealthyMaePct: number;
   guardedHealthyMaePct: number;
   stateCounts: Record<CausalFaultState, number>;
-  dominantFormation: string;
+  dominantFluidBasis: string;
+  fluidProfile: InferredFluidProfile;
   waterColumnHealed: boolean;
   waterColumnReason: string;
   impliedBrineRhoRawKgM3: number | null;
@@ -167,6 +182,7 @@ export interface CausalEngineSummary {
   cumOilCorrSbbl: number;
   cumOilDeltaSbbl: number;
   cumWaterRawSbbl: number;
+  cumWaterHealedSbbl: number;
   cumWaterCorrSbbl: number;
   cumWaterDeltaSbbl: number;
   datasetFingerprint: string;
@@ -178,19 +194,217 @@ export interface CausalEngineResult {
   summary: CausalEngineSummary;
 }
 
+function safeFinite(v: number | null | undefined, fallback = 0): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+}
+
+function safeIso(d: Date): string {
+  return d instanceof Date && Number.isFinite(d.getTime()) ? d.toISOString() : "1970-01-01T00:00:00.000Z";
+}
+
 function evalBilinear(c: [number, number, number, number], p: number, t: number): number {
   return c[0] + c[1] * p + c[2] * t + c[3] * p * t;
 }
 
 function median(vals: number[]): number {
-  if (vals.length === 0) return Number.NaN;
-  const s = [...vals].sort((a, b) => a - b);
-  const m = Math.floor(s.length / 2);
-  return s.length % 2 === 1 ? s[m] : 0.5 * (s[m - 1] + s[m]);
+  const clean = vals.filter((v) => Number.isFinite(v));
+  if (clean.length === 0) return Number.NaN;
+  clean.sort((a, b) => a - b);
+  const m = Math.floor(clean.length / 2);
+  return clean.length % 2 === 1 ? clean[m] : 0.5 * (clean[m - 1] + clean[m]);
 }
 
 function clamp(v: number, lo: number, hi: number): number {
+  if (!Number.isFinite(v)) return lo;
   return Math.max(lo, Math.min(hi, v));
+}
+
+function densityKgM3ToApi(rhoKgM3: number): number {
+  const sg = clamp(rhoKgM3 / 999.016, 0.65, 1.06);
+  return 141.5 / sg - 131.5;
+}
+
+/**
+ * Field-agnostic Universal Black-Oil PVT evaluator:
+ * - Standing (1947) Rs and Bo
+ * - Sutton (1985) pseudocritical + Papay (1968) Z-factor -> Eg = (P/Psc)(Tsc/T)/Z
+ * - McCain (1990) brine formation volume factor Bw(P, T)
+ */
+export function evalUniversalBlackOilPvt(
+  pBara: number,
+  tC: number,
+  apiGravity: number,
+  gasSg: number,
+  rhoWScKgM3: number,
+  labBoOverride?: number,
+  labGorScfBbl?: number
+): { bo: number; rsSm3Sm3: number; eg: number; bw: number; rhoOSc: number; rhoGSc: number; rhoWSc: number } {
+  const pPsia = Math.max(14.7, pBara * BARA_TO_PSI);
+  const tF = clamp(tC, -10, 220) * 1.8 + 32.0;
+  const tR = tF + 459.67;
+
+  const api = clamp(apiGravity, 8.0, 65.0);
+  const sgG = clamp(gasSg, 0.55, 1.4);
+  const sgO = 141.5 / (api + 131.5);
+  const rhoOSc = sgO * 999.016;
+  const rhoGSc = sgG * 1.225;
+  const rhoWSc = clamp(rhoWScKgM3, 985.0, 1280.0);
+
+  // Standing (1947) solution GOR (scf/stb) & oil FVF Bo (rb/stb)
+  const x = 0.0125 * api - 0.00091 * tF;
+  let rsScfStb = sgG * Math.pow(Math.max(0.01, (pPsia / 18.2 + 1.4) * Math.pow(10, x)), 1.2048);
+  if (typeof labGorScfBbl === "number" && Number.isFinite(labGorScfBbl) && labGorScfBbl > 0) {
+    rsScfStb = Math.min(rsScfStb, labGorScfBbl);
+  }
+  const rsSm3Sm3 = Math.max(0.0, rsScfStb * SCF_BBL_TO_SM3_SM3);
+  const f = rsScfStb * Math.sqrt(sgG / sgO) + 1.25 * tF;
+  let bo = clamp(0.9759 + 0.00012 * Math.pow(Math.max(1.0, f), 1.2), 1.005, 2.5);
+
+  if (typeof labBoOverride === "number" && Number.isFinite(labBoOverride) && labBoOverride > 1.001 && labBoOverride < 2.5) {
+    bo = clamp(labBoOverride, 1.005, 2.5);
+  }
+
+  // Sutton (1985) pseudocritical + Papay (1968) Z-factor
+  const pPc = Math.max(200, 756.8 - 131.0 * sgG - 3.6 * sgG * sgG);
+  const tPc = Math.max(200, 169.2 + 349.5 * sgG - 74.0 * sgG * sgG);
+  const pPr = clamp(pPsia / pPc, 0.01, 15.0);
+  const tPr = clamp(tR / tPc, 1.05, 4.0);
+  const z = clamp(
+    1.0 - (3.52 * pPr) / Math.pow(10, 0.9813 * tPr) + (0.274 * pPr * pPr) / Math.pow(10, 0.8157 * tPr),
+    0.35,
+    1.35
+  );
+  const eg = clamp((pPsia / 14.6959) * (519.67 / tR) / z, 0.5, 600.0);
+
+  // McCain (1990) brine FVF Bw(P, T) — purely relative to well's own rhoWSc (never divides by Sarvak brine!)
+  const dT = tF - 60.0;
+  const dVwT = -1.0001e-2 + 1.33391e-4 * tF + 5.50654e-7 * tF * tF;
+  const dVwP = (-1.95301e-9 * pPsia * tF) - (1.72834e-13 * pPsia * pPsia * tF) - (3.58922e-7 * pPsia) - (2.25341e-10 * pPsia * pPsia);
+  const bwRaw = (1.0 + dVwP) * (1.0 + dVwT);
+  const bw = Number.isFinite(bwRaw) ? clamp(bwRaw, 0.99, 1.08) : clamp(1.0 + 1.2e-4 * dT, 0.99, 1.08);
+
+  return { bo, rsSm3Sm3, eg, bw, rhoOSc, rhoGSc, rhoWSc };
+}
+
+/**
+ * Self-calibrating causal fluid profile inference from dataset telemetry (zero hardcoded fields).
+ * Uses implied standard densities (`stdMass / stdVol`) when available, falling back to
+ * line-density + thermal/shrinkage inversion, then user Setup `aux` defaults.
+ */
+export function inferFieldAgnosticFluidProfile(
+  rows: MpfmRow[],
+  qwHealedSbpd: number[],
+  aux: AuxParams,
+  config: CausalEngineConfig
+): InferredFluidProfile {
+  const labRhoO = apiGravityToDensityKgM3(aux.labApiGravity) ?? aux.rhoOilStd;
+  const labRhoW = salinityPpmToBrineDensityKgM3(aux.labWaterSalinityPpm) ?? aux.rhoWaterStd;
+  const labRhoG = aux.rhoGasStd > 0.5 && aux.rhoGasStd < 1.8 ? aux.rhoGasStd : 0.95;
+
+  if (config.formationMode === "Sarvak" || config.formationMode === "Gadvan") {
+    const p = ENGINE_SPEC_V22.regional_presets[config.formationMode];
+    const rO = config.useLabAnchorPrior ? labRhoO : p.rho_o_sc_kgm3;
+    const rW = config.useLabAnchorPrior ? labRhoW : p.rho_w_sc_kgm3;
+    const rG = config.useLabAnchorPrior ? labRhoG : p.rho_g_sc_kgm3;
+    return {
+      sourceLabel: config.useLabAnchorPrior ? `Preset: ${config.formationMode} + Lab ρ` : `Preset: ${config.formationMode}`,
+      apiGravity: densityKgM3ToApi(rO),
+      gasSg: clamp(rG / 1.225, 0.55, 1.35),
+      rhoOilScKgM3: rO,
+      rhoWaterScKgM3: rW,
+      rhoGasScKgM3: rG,
+    };
+  }
+
+  if (config.formationMode === "lab_anchored") {
+    const api = clamp(aux.labApiGravity > 5 ? aux.labApiGravity : densityKgM3ToApi(labRhoO), 8, 65);
+    const rO = apiGravityToDensityKgM3(api) ?? labRhoO;
+    return {
+      sourceLabel: "Lab-Anchored Universal",
+      apiGravity: api,
+      gasSg: clamp(labRhoG / 1.225, 0.55, 1.35),
+      rhoOilScKgM3: rO,
+      rhoWaterScKgM3: clamp(labRhoW, 985, 1280),
+      rhoGasScKgM3: labRhoG,
+    };
+  }
+
+  const impliedRhoO: number[] = [];
+  const impliedRhoW: number[] = [];
+  const impliedRhoG: number[] = [];
+  const lineRhoOEstSc: number[] = [];
+  const lineRhoWEstSc: number[] = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const qo = safeFinite(r.stdOil, 0);
+    const qw = safeFinite(qwHealedSbpd[i], 0);
+    const qg = safeFinite(r.stdGas, 0);
+    const mO = safeFinite(r.stdOilMass, 0);
+    const mW = safeFinite(r.stdWaterMass, 0);
+    const mG = safeFinite(r.stdGasMass, 0);
+
+    if (mO > 50 && qo > 5) {
+      const ro = mO / (qo * BBL_TO_M3);
+      if (ro > 680 && ro < 1040) impliedRhoO.push(ro);
+    }
+    if (mW > 50 && qw > 5) {
+      const rw = mW / (qw * BBL_TO_M3);
+      if (rw > 985 && rw < 1280) impliedRhoW.push(rw);
+    }
+    if (mG > 5 && qg > 500) {
+      const rg = mG / (qg * FT3_TO_M3);
+      if (rg > 0.65 && rg < 1.65) impliedRhoG.push(rg);
+    }
+    if (r.oilDensity > 600 && r.oilDensity < 1030) {
+      const boEst = qo > 5 && r.actOil > qo * 0.98 && r.actOil < qo * 2.2 ? r.actOil / qo : 1.0 + Math.max(0, r.temperatureC - 15) * 0.0008;
+      const roEst = r.oilDensity * clamp(boEst, 1.0, 1.8);
+      if (roEst > 680 && roEst < 1040) lineRhoOEstSc.push(roEst);
+    }
+    if (r.waterDensity > 970 && r.waterDensity < 1280) {
+      lineRhoWEstSc.push(r.waterDensity * (1.0 + Math.max(0, r.temperatureC - 15) * 0.0003));
+    }
+  }
+
+  const medRhoO = median(impliedRhoO);
+  const medLineRhoO = median(lineRhoOEstSc);
+  const medRhoW = median(impliedRhoW);
+  const medLineRhoW = median(lineRhoWEstSc);
+  const medRhoG = median(impliedRhoG);
+
+  const rhoOSc = config.useLabAnchorPrior
+    ? labRhoO
+    : Number.isFinite(medRhoO)
+      ? medRhoO
+      : Number.isFinite(medLineRhoO)
+        ? medLineRhoO
+        : labRhoO;
+
+  const rhoWSc = config.useLabAnchorPrior
+    ? labRhoW
+    : Number.isFinite(medRhoW)
+      ? medRhoW
+      : Number.isFinite(medLineRhoW)
+        ? clamp(medLineRhoW, 990, 1280)
+        : labRhoW;
+
+  const rhoGSc = config.useLabAnchorPrior
+    ? labRhoG
+    : Number.isFinite(medRhoG)
+      ? medRhoG
+      : labRhoG;
+
+  const api = clamp(densityKgM3ToApi(rhoOSc), 8.0, 65.0);
+  const gasSg = clamp(rhoGSc / 1.225, 0.55, 1.35);
+
+  return {
+    sourceLabel: config.useLabAnchorPrior ? "Universal + Lab ρ" : "Universal Auto",
+    apiGravity: api,
+    gasSg,
+    rhoOilScKgM3: rhoOSc,
+    rhoWaterScKgM3: rhoWSc,
+    rhoGasScKgM3: rhoGSc,
+  };
 }
 
 function solve3x3(A: number[][], b: number[]): [number, number, number] {
@@ -236,17 +450,17 @@ function solveCausalWindowMapZeroDep(
   thetaInit: [number, number, number],
   huberFScalePct: number
 ): [number, number, number] {
-  const bounds = ENGINE_SPEC_V21.causal_optimizer.theta_bounds;
+  const bounds = ENGINE_SPEC_V22.causal_optimizer.theta_bounds;
   const lb = [bounds.k_bo[0], bounds.k_rho_o[0], bounds.k_bw[0]];
   const ub = [bounds.k_bo[1], bounds.k_rho_o[1], bounds.k_bw[1]];
-  const sig = ENGINE_SPEC_V21.causal_optimizer.prior_sigma;
+  const sig = ENGINE_SPEC_V22.causal_optimizer.prior_sigma;
   const priW = [
     1.0 / (sig.k_bo * sig.k_bo),
     1.0 / (sig.k_rho_o * sig.k_rho_o),
     1.0 / (sig.k_bw * sig.k_bw),
   ];
-  const fScale = Math.max(0.25, huberFScalePct);
-  const maxIter = ENGINE_SPEC_V21.causal_optimizer.max_irls_iterations;
+  const fScale = Math.max(0.25, safeFinite(huberFScalePct, 1.5));
+  const maxIter = ENGINE_SPEC_V22.causal_optimizer.max_irls_iterations;
   const n = qoAct.length;
 
   let th: [number, number, number] = [
@@ -268,20 +482,24 @@ function solveCausalWindowMapZeroDep(
     ];
 
     for (let i = 0; i < n; i++) {
-      const mA = Math.max(mAct[i], 1e-6);
-      const qoS = qoAct[i] / (th[0] * bo[i]);
-      const qwS = qwAct[i] / (th[2] * bw[i]);
+      const mA = Math.max(safeFinite(mAct[i], 0), 1e-6);
+      const qoS = safeFinite(qoAct[i], 0) / (th[0] * bo[i]);
+      const qwS = safeFinite(qwAct[i], 0) / (th[2] * bw[i]);
       const mO = qoS * (th[1] * rhoO[i]);
       const mGd = qoS * rs[i] * rhoG[i];
-      const mGf = qgFree[i] * rhoG[i];
+      const mGf = safeFinite(qgFree[i], 0) * rhoG[i];
       const mW = qwS * rhoW[i];
-      const r = ((mO + mGd + mGf + mW - mA) / mA) * 100.0;
+      const mS = Math.max(mO + mGd + mGf + mW, 1e-6);
+      const r = ((mS - mA) / mA) * 100.0;
       const absR = Math.abs(r);
       const w = absR <= fScale ? 1.0 : fScale / absR;
 
       const j0 = (-(mO + mGd) / th[0] / mA) * 100.0;
       const j1 = (mO / th[1] / mA) * 100.0;
       const j2 = (-mW / th[2] / mA) * 100.0;
+      if (!Number.isFinite(r) || !Number.isFinite(j0) || !Number.isFinite(j1) || !Number.isFinite(j2) || !Number.isFinite(mS)) {
+        continue;
+      }
       const J = [j0, j1, j2];
       for (let a = 0; a < 3; a++) {
         g[a] += w * J[a] * r;
@@ -291,11 +509,15 @@ function solveCausalWindowMapZeroDep(
 
     for (let a = 0; a < 3; a++) H[a][a] += 1e-8;
     const step = solve3x3(H, [-g[0], -g[1], -g[2]]);
+    if (!step.every((v) => Number.isFinite(v))) break;
+
     const thNew: [number, number, number] = [
       clamp(th[0] + step[0], lb[0], ub[0]),
       clamp(th[1] + step[1], lb[1], ub[1]),
       clamp(th[2] + step[2], lb[2], ub[2]),
     ];
+    if (!thNew.every((v) => Number.isFinite(v))) break;
+
     const diff = Math.max(
       Math.abs(thNew[0] - th[0]),
       Math.abs(thNew[1] - th[1]),
@@ -315,7 +537,7 @@ export function computeDatasetFingerprint(rows: MpfmRow[]): string {
   const sampleStep = Math.max(1, Math.floor(rows.length / 40));
   for (let i = 0; i < rows.length; i += sampleStep) {
     const r = rows[i];
-    const token = `${r.timestamp.toISOString()}|${r.stdOil.toFixed(2)}|${r.pressureBara.toFixed(2)}|${r.stdWatercut.toFixed(2)}`;
+    const token = `${safeIso(r.timestamp)}|${safeFinite(r.stdOil).toFixed(2)}|${safeFinite(r.pressureBara).toFixed(2)}|${safeFinite(r.stdWatercut).toFixed(2)}`;
     for (let k = 0; k < token.length; k++) {
       const ch = token.charCodeAt(k);
       h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
@@ -327,7 +549,7 @@ export function computeDatasetFingerprint(rows: MpfmRow[]): string {
 
 /**
  * Physics Column-Integrity Guard: detects Col 19 Std. Water Flowrate mapped to Std. GVF (%)
- * by checking implied brine density (980-1260 kg/m3) & WC consistency, and heals Qw_std.
+ * with a low-WC false-positive floor so clean low-watercut logs are NEVER overwritten.
  */
 export function auditAndHealWaterColumn(
   rows: MpfmRow[],
@@ -339,56 +561,69 @@ export function auditAndHealWaterColumn(
   impliedBrineRaw: number | null;
   impliedBrineHealed: number | null;
 } {
-  const guard = ENGINE_SPEC_V21.column_integrity_guard;
-  const qwRaw = rows.map((r) => Math.max(0, r.stdWater));
+  const guard = ENGINE_SPEC_V22.column_integrity_guard;
+  const qwRaw = rows.map((r) => Math.max(0, safeFinite(r.stdWater, 0)));
   const impliedRhos: number[] = [];
-  const wcMismatches: number[] = [];
+  const wcRelMismatches: number[] = [];
+  const wcAbsMismatches: number[] = [];
 
   for (const r of rows) {
-    const qRaw = Math.max(0, r.stdWater);
-    const qOil = Math.max(0, r.stdOil);
-    const wc = r.stdWatercut;
-    const mW = r.stdWaterMass ?? 0;
+    const qRaw = Math.max(0, safeFinite(r.stdWater, 0));
+    const qOil = Math.max(0, safeFinite(r.stdOil, 0));
+    const wc = safeFinite(r.stdWatercut, 0);
+    const mW = safeFinite(r.stdWaterMass, 0);
 
     if (mW > 50 && qRaw > 0.5) {
       impliedRhos.push(mW / (qRaw * BBL_TO_M3));
     }
-    if (qOil > 5 && wc > 1 && wc < 95) {
+    if (qOil > 5 && wc > 2 && wc < 95) {
       const qWc = (qOil * wc) / (100 - wc);
-      wcMismatches.push(Math.abs(qRaw - qWc) / Math.max(qWc, 1.0));
+      wcRelMismatches.push(Math.abs(qRaw - qWc) / Math.max(qWc, 1.0));
+      wcAbsMismatches.push(Math.abs(qRaw - qWc));
     }
   }
 
   const medRho = median(impliedRhos);
-  const medMis = median(wcMismatches);
-  const rhoCorrupt =
-    Number.isFinite(medRho) &&
-    (medRho < guard.brine_rho_w_sc_min_kgm3 || medRho > guard.brine_rho_w_sc_max_kgm3);
-  const wcCorrupt = Number.isFinite(medMis) && medMis > guard.max_col19_vs_wc_rel_mismatch;
+  const medRelMis = median(wcRelMismatches);
+  const medAbsMis = median(wcAbsMismatches);
 
-  if (!enableSelfHeal || (!rhoCorrupt && !wcCorrupt)) {
+  const hasMassCheck = Number.isFinite(medRho);
+  const rhoCorrupt =
+    hasMassCheck &&
+    (medRho < guard.brine_rho_w_sc_min_kgm3 || medRho > guard.brine_rho_w_sc_max_kgm3);
+  const wcCorrupt =
+    Number.isFinite(medRelMis) &&
+    Number.isFinite(medAbsMis) &&
+    medRelMis > guard.max_col19_vs_wc_rel_mismatch &&
+    medAbsMis > guard.min_col19_abs_mismatch_sbpd;
+
+  const shouldHeal =
+    enableSelfHeal &&
+    (rhoCorrupt || (!hasMassCheck && wcCorrupt) || (wcCorrupt && Number.isFinite(medRelMis) && medRelMis > 0.6));
+
+  if (!shouldHeal) {
     return {
       waterColumnHealed: false,
       reason: enableSelfHeal ? "OK (Column 19 passes brine density & WC physics)" : "Self-heal disabled by user",
       qwHealedSbpd: qwRaw,
-      impliedBrineRaw: Number.isFinite(medRho) ? medRho : null,
-      impliedBrineHealed: Number.isFinite(medRho) ? medRho : null,
+      impliedBrineRaw: hasMassCheck ? medRho : null,
+      impliedBrineHealed: hasMassCheck ? medRho : null,
     };
   }
 
   const healedRhos: number[] = [];
   const qwHealed = rows.map((r) => {
-    const qOil = Math.max(0, r.stdOil);
-    const wc = clamp(r.stdWatercut, 0, 99.9);
-    const mW = r.stdWaterMass ?? 0;
-    const rhoWLine = r.waterDensity > 900 ? r.waterDensity : 1150.0;
+    const qOil = Math.max(0, safeFinite(r.stdOil, 0));
+    const wc = clamp(safeFinite(r.stdWatercut, 0), 0, 99.9);
+    const mW = safeFinite(r.stdWaterMass, 0);
+    const rhoWLine = r.waterDensity > 950 && r.waterDensity < 1300 ? r.waterDensity : 1080.0;
     let qH = 0;
     if (wc < 95 && qOil > 0) {
       qH = (qOil * wc) / (100 - wc);
     } else if (mW > 0) {
-      qH = mW / (rhoWLine * 1.01 * BBL_TO_M3);
+      qH = mW / (rhoWLine * BBL_TO_M3);
     } else {
-      qH = Math.max(0, r.stdWater);
+      qH = Math.max(0, safeFinite(r.stdWater, 0));
     }
     if (mW > 50 && qH > 0.5) {
       healedRhos.push(mW / (qH * BBL_TO_M3));
@@ -399,20 +634,181 @@ export function auditAndHealWaterColumn(
   const medRhoHealed = median(healedRhos);
   return {
     waterColumnHealed: true,
-    reason: `Col 19 corrupted (implied ρw=${Number.isFinite(medRho) ? medRho.toFixed(0) : "N/A"} kg/m³, WC mismatch=${Number.isFinite(medMis) ? (medMis * 100).toFixed(1) : "N/A"}%) -> healed via WC (ρw=${Number.isFinite(medRhoHealed) ? medRhoHealed.toFixed(0) : "N/A"} kg/m³)`,
+    reason: `Col 19 corrupted (implied ρw=${hasMassCheck ? medRho.toFixed(0) : "N/A"} kg/m³, WC mismatch=${Number.isFinite(medRelMis) ? (medRelMis * 100).toFixed(1) : "N/A"}%) → healed via WC (ρw=${Number.isFinite(medRhoHealed) ? medRhoHealed.toFixed(0) : "N/A"} kg/m³)`,
     qwHealedSbpd: qwHealed,
-    impliedBrineRaw: Number.isFinite(medRho) ? medRho : null,
+    impliedBrineRaw: hasMassCheck ? medRho : null,
     impliedBrineHealed: Number.isFinite(medRhoHealed) ? medRhoHealed : null,
   };
 }
 
-/** Runs Asmary Online Causal Engine v2.1.0 across an MpfmRow[] array. */
+/** Symmetric paired mass total helper matching pvt.ts so partial mass columns never distort balance. */
+function computeSymmetricMassTotals(
+  r: MpfmRow,
+  qwHealed: number,
+  qoActM3d: number,
+  qwActM3d: number,
+  qgActM3d: number,
+  rhoOSc: number,
+  rhoWSc: number,
+  rhoGSc: number
+): { mActTot: number; mStdRawTot: number } {
+  const hasOilPair = r.stdOilMass !== null && r.actOilMass !== null;
+  const hasGasPair = r.stdGasMass !== null && r.actGasMass !== null;
+  const hasWatPair = r.stdWaterMass !== null && r.actWaterMass !== null;
+
+  if (hasOilPair || hasGasPair || hasWatPair) {
+    const mStd =
+      (hasOilPair ? safeFinite(r.stdOilMass, 0) : 0) +
+      (hasGasPair ? safeFinite(r.stdGasMass, 0) : 0) +
+      (hasWatPair ? safeFinite(r.stdWaterMass, 0) : 0);
+    const mAct =
+      (hasOilPair ? safeFinite(r.actOilMass, 0) : 0) +
+      (hasGasPair ? safeFinite(r.actGasMass, 0) : 0) +
+      (hasWatPair ? safeFinite(r.actWaterMass, 0) : 0);
+    if (mAct > 0 && mStd > 0) {
+      return { mActTot: mAct, mStdRawTot: mStd };
+    }
+  }
+
+  const mStdFallback =
+    Math.max(0, safeFinite(r.stdOil, 0)) * BBL_TO_M3 * rhoOSc +
+    Math.max(0, qwHealed) * BBL_TO_M3 * rhoWSc +
+    Math.max(0, safeFinite(r.stdGas, 0)) * FT3_TO_M3 * rhoGSc;
+  const qTotLine = qoActM3d + qwActM3d + qgActM3d;
+  const mActFallback = qTotLine * Math.max(1, safeFinite(r.mixtureDensity, 700));
+  return { mActTot: mActFallback, mStdRawTot: mStdFallback };
+}
+
+/** Empty/idle result returned with 0 ms overhead when Causal Engine toggle is OFF. */
+export function createIdleCausalResult(config: CausalEngineConfig = DEFAULT_CAUSAL_ENGINE_CONFIG): CausalEngineResult {
+  return {
+    rows: [],
+    summary: {
+      rowCount: 0,
+      healthyCount: 0,
+      healthyPct: 0,
+      rawHealthyPassPct: 0,
+      guardedHealthyPassPct: 0,
+      rawHealthyMaePct: 0,
+      guardedHealthyMaePct: 0,
+      stateCounts: {
+        ACTIVE_PVT_CAL: 0,
+        WET_GAS_HOLD: 0,
+        SHUT_IN_HOLD: 0,
+        TRANSIENT_HOLD: 0,
+        SENSOR_FAULT_HOLD: 0,
+      },
+      dominantFluidBasis: config.formationMode === "universal" ? "Universal Auto" : config.formationMode,
+      fluidProfile: {
+        sourceLabel: "Idle",
+        apiGravity: 30,
+        gasSg: 0.8,
+        rhoOilScKgM3: 876,
+        rhoWaterScKgM3: 1050,
+        rhoGasScKgM3: 0.98,
+      },
+      waterColumnHealed: false,
+      waterColumnReason: "Engine idle (toggle ON to run)",
+      impliedBrineRhoRawKgM3: null,
+      impliedBrineRhoHealedKgM3: null,
+      lkgClampedCount: 0,
+      cusumResetCount: 0,
+      cumOilRawSbbl: 0,
+      cumOilCorrSbbl: 0,
+      cumOilDeltaSbbl: 0,
+      cumWaterRawSbbl: 0,
+      cumWaterHealedSbbl: 0,
+      cumWaterCorrSbbl: 0,
+      cumWaterDeltaSbbl: 0,
+      datasetFingerprint: "idle",
+      outOfCalibrationWarning: null,
+    },
+  };
+}
+
+/** Aggregates engine KPIs strictly over a filtered/brushed subset of rows. */
+export function summarizeCausalSubset(
+  subsetRows: MpfmRow[],
+  causalByIdx: Map<number, CausalRowOutput>,
+  baseSummary: CausalEngineSummary,
+  apiTolerancePct: number
+): CausalEngineSummary {
+  if (subsetRows.length === 0 || causalByIdx.size === 0) return baseSummary;
+  const counts: Record<CausalFaultState, number> = {
+    ACTIVE_PVT_CAL: 0,
+    WET_GAS_HOLD: 0,
+    SHUT_IN_HOLD: 0,
+    TRANSIENT_HOLD: 0,
+    SENSOR_FAULT_HOLD: 0,
+  };
+  let healthyCount = 0;
+  let rawPass = 0;
+  let guardPass = 0;
+  let rawAbsSum = 0;
+  let guardAbsSum = 0;
+  let lkgCount = 0;
+  let cumOilRaw = 0;
+  let cumOilCorr = 0;
+  let cumWatRaw = 0;
+  let cumWatCorr = 0;
+
+  let prevRow: MpfmRow | null = null;
+  let prevOut: CausalRowOutput | null = null;
+  for (const r of subsetRows) {
+    const o = causalByIdx.get(r.idx);
+    if (!o) continue;
+    counts[o.state]++;
+    if (o.lkgClamped) lkgCount++;
+    if (o.state === "ACTIVE_PVT_CAL") {
+      healthyCount++;
+      const ar = Math.abs(o.rawMassErrPct);
+      const ag = Math.abs(o.guardedMassErrPct);
+      if (ar <= apiTolerancePct) rawPass++;
+      if (ag <= apiTolerancePct) guardPass++;
+      rawAbsSum += ar;
+      guardAbsSum += ag;
+    }
+    if (prevRow && prevOut) {
+      const dtDay = Math.max(0, r.minutesFromStart - prevRow.minutesFromStart) / 1440;
+      cumOilRaw += 0.5 * (safeFinite(prevRow.stdOil) + safeFinite(r.stdOil)) * dtDay;
+      cumOilCorr += 0.5 * (prevOut.qoCorrectedSbpd + o.qoCorrectedSbpd) * dtDay;
+      cumWatRaw += 0.5 * (safeFinite(prevRow.stdWater) + safeFinite(r.stdWater)) * dtDay;
+      cumWatCorr += 0.5 * (prevOut.qwCorrectedSbpd + o.qwCorrectedSbpd) * dtDay;
+    }
+    prevRow = r;
+    prevOut = o;
+  }
+
+  const n = subsetRows.length;
+  return {
+    ...baseSummary,
+    rowCount: n,
+    healthyCount,
+    healthyPct: n > 0 ? (healthyCount / n) * 100 : 0,
+    rawHealthyPassPct: healthyCount > 0 ? (rawPass / healthyCount) * 100 : 0,
+    guardedHealthyPassPct: healthyCount > 0 ? (guardPass / healthyCount) * 100 : 0,
+    rawHealthyMaePct: healthyCount > 0 ? rawAbsSum / healthyCount : 0,
+    guardedHealthyMaePct: healthyCount > 0 ? guardAbsSum / healthyCount : 0,
+    stateCounts: counts,
+    lkgClampedCount: lkgCount,
+    cumOilRawSbbl: cumOilRaw,
+    cumOilCorrSbbl: cumOilCorr,
+    cumOilDeltaSbbl: cumOilCorr - cumOilRaw,
+    cumWaterRawSbbl: cumWatRaw,
+    cumWaterCorrSbbl: cumWatCorr,
+    cumWaterDeltaSbbl: cumWatCorr - cumWatRaw,
+  };
+}
+
+/** Runs Asmary Zero-Bias Online Causal Engine v2.2.0 across an MpfmRow[] array. */
 export function runAsmaryCausalEngineV21(
   rows: MpfmRow[],
   aux: AuxParams,
   config: CausalEngineConfig = DEFAULT_CAUSAL_ENGINE_CONFIG
 ): CausalEngineResult {
   const n = rows.length;
+  if (n === 0) return createIdleCausalResult(config);
+
   const emptyCounts: Record<CausalFaultState, number> = {
     ACTIVE_PVT_CAL: 0,
     WET_GAS_HOLD: 0,
@@ -421,112 +817,36 @@ export function runAsmaryCausalEngineV21(
     SENSOR_FAULT_HOLD: 0,
   };
 
-  if (n === 0) {
-    return {
-      rows: [],
-      summary: {
-        rowCount: 0,
-        healthyCount: 0,
-        healthyPct: 0,
-        rawHealthyPassPct: 0,
-        guardedHealthyPassPct: 0,
-        rawHealthyMaePct: 0,
-        guardedHealthyMaePct: 0,
-        stateCounts: emptyCounts,
-        dominantFormation: config.formationMode === "auto" ? "Sarvak" : config.formationMode,
-        waterColumnHealed: false,
-        waterColumnReason: "No data loaded",
-        impliedBrineRhoRawKgM3: null,
-        impliedBrineRhoHealedKgM3: null,
-        lkgClampedCount: 0,
-        cusumResetCount: 0,
-        cumOilRawSbbl: 0,
-        cumOilCorrSbbl: 0,
-        cumOilDeltaSbbl: 0,
-        cumWaterRawSbbl: 0,
-        cumWaterCorrSbbl: 0,
-        cumWaterDeltaSbbl: 0,
-        datasetFingerprint: "empty",
-        outOfCalibrationWarning: null,
-      },
-    };
-  }
-
-  // 1. Physics Column-Integrity Guard (Col 19 self-healing)
   const colAudit = auditAndHealWaterColumn(rows, config.enableColumn19SelfHeal);
+  const fluidProfile = inferFieldAgnosticFluidProfile(rows, colAudit.qwHealedSbpd, aux, config);
 
-  // 2. Prepare physical arrays & Lab Anchor overrides
-  const labRhoO = apiGravityToDensityKgM3(aux.labApiGravity) ?? aux.rhoOilStd;
-  const labRhoW = salinityPpmToBrineDensityKgM3(aux.labWaterSalinityPpm) ?? aux.rhoWaterStd;
-  const labRhoG = aux.rhoGasStd > 0.4 ? aux.rhoGasStd : 1.1;
+  const pBara = rows.map((r) => Math.max(1.0, safeFinite(r.pressureBara, 10.0)));
+  const tC = rows.map((r) => safeFinite(r.temperatureC, 45.0));
+  const mins = rows.map((r, i) => safeFinite(r.minutesFromStart, i));
+  const qoActM3d = rows.map((r) => Math.max(0, safeFinite(r.actOil, 0)) * BBL_TO_M3);
+  const qwActM3d = rows.map((r) => Math.max(0, safeFinite(r.actWater, 0)) * BBL_TO_M3);
+  const qgActM3d = rows.map((r) => Math.max(0, safeFinite(r.actGas, 0)) * FT3_TO_M3);
 
-  const pBara = rows.map((r) => Math.max(1.0, r.pressureBara));
-  const tC = rows.map((r) => r.temperatureC);
-  const qoActM3d = rows.map((r) => Math.max(0, r.actOil) * BBL_TO_M3);
-  const qwActM3d = rows.map((r) => Math.max(0, r.actWater) * BBL_TO_M3);
-  const qgActM3d = rows.map((r) => Math.max(0, r.actGas) * FT3_TO_M3);
+  const mActTot = new Array<number>(n);
+  const mStdRawTot = new Array<number>(n);
+  const rawErrArr = new Array<number>(n);
 
-  const mActTot = rows.map((r, i) => {
-    const direct = (r.actOilMass ?? 0) + (r.actGasMass ?? 0) + (r.actWaterMass ?? 0);
-    if (direct > 0) return direct;
-    const qTotLine = qoActM3d[i] + qwActM3d[i] + qgActM3d[i];
-    return qTotLine * Math.max(1, r.mixtureDensity);
-  });
-
-  const mStdRawTot = rows.map((r, i) => {
-    const direct = (r.stdOilMass ?? 0) + (r.stdGasMass ?? 0) + (r.stdWaterMass ?? 0);
-    if (direct > 0) return direct;
-    return (
-      Math.max(0, r.stdOil) * BBL_TO_M3 * aux.rhoOilStd +
-      colAudit.qwHealedSbpd[i] * BBL_TO_M3 * aux.rhoWaterStd +
-      Math.max(0, r.stdGas) * FT3_TO_M3 * aux.rhoGasStd
+  for (let i = 0; i < n; i++) {
+    const pair = computeSymmetricMassTotals(
+      rows[i],
+      colAudit.qwHealedSbpd[i],
+      qoActM3d[i],
+      qwActM3d[i],
+      qgActM3d[i],
+      fluidProfile.rhoOilScKgM3,
+      fluidProfile.rhoWaterScKgM3,
+      fluidProfile.rhoGasScKgM3
     );
-  });
-
-  const rawErrArr = rows.map((_, i) =>
-    mActTot[i] > 1e-6 ? ((mStdRawTot[i] - mActTot[i]) / mActTot[i]) * 100.0 : 0.0
-  );
-
-  // 3. Strictly Causal Auto-Formation Switcher (with 3-min hysteresis)
-  const rhoObs = rows.map((r) => (r.oilDensity > 400 ? r.oilDensity : labRhoO));
-  const formThreshold = config.formationSwitchRhoKgM3;
-  const hystMin = Math.max(1, Math.round(config.formationSwitchHysteresisMin));
-
-  const activeForm: string[] = new Array(n);
-  if (config.formationMode === "auto") {
-    let cur: "Sarvak" | "Gadvan" = rhoObs[0] >= formThreshold ? "Sarvak" : "Gadvan";
-    let streak = 0;
-    for (let i = 0; i < n; i++) {
-      const cand: "Sarvak" | "Gadvan" = rhoObs[i] >= formThreshold ? "Sarvak" : "Gadvan";
-      if (cand !== cur) {
-        streak++;
-        if (streak >= hystMin) {
-          cur = cand;
-          streak = 0;
-        }
-      } else {
-        streak = 0;
-      }
-      activeForm[i] = cur;
-    }
-  } else {
-    for (let i = 0; i < n; i++) activeForm[i] = config.formationMode;
+    mActTot[i] = pair.mActTot;
+    mStdRawTot[i] = pair.mStdRawTot;
+    rawErrArr[i] = pair.mStdRawTot > 1e-6 ? ((pair.mActTot - pair.mStdRawTot) / pair.mStdRawTot) * 100.0 : 0.0;
   }
 
-  // Check out-of-calibration warning (Critic Caveat #1)
-  const validRhoObs = rhoObs.filter((v) => v > 500 && v < 1100);
-  const medRhoObs = median(validRhoObs);
-  let outOfCalibrationWarning: string | null = null;
-  if (
-    config.formationMode === "auto" &&
-    Number.isFinite(medRhoObs) &&
-    Math.abs(medRhoObs - ENGINE_SPEC_V21.formations.Sarvak.rho_o_sc_kgm3) > 35 &&
-    Math.abs(medRhoObs - ENGINE_SPEC_V21.formations.Gadvan.rho_o_sc_kgm3) > 35
-  ) {
-    outOfCalibrationWarning = `Observed oil density (${medRhoObs.toFixed(0)} kg/m³) deviates >35 kg/m³ from both Sarvak (932) and Gadvan (822). Consider enabling "Custom Lab Anchor" mode in Setup.`;
-  }
-
-  // 4. Bilinear PVT tables per row (Sarvak / Gadvan / Custom Lab Anchor)
   const boArr = new Array<number>(n);
   const rsArr = new Array<number>(n);
   const bwArr = new Array<number>(n);
@@ -535,79 +855,101 @@ export function runAsmaryCausalEngineV21(
   const rhoGScArr = new Array<number>(n);
   const rhoWScArr = new Array<number>(n);
 
+  const isRegionalPreset = config.formationMode === "Sarvak" || config.formationMode === "Gadvan";
+  const presetSpec = isRegionalPreset ? ENGINE_SPEC_V22.regional_presets[config.formationMode as "Sarvak" | "Gadvan"] : null;
+
   for (let i = 0; i < n; i++) {
-    const fName = activeForm[i];
-    const baseSpec =
-      fName === "Gadvan"
-        ? ENGINE_SPEC_V21.formations.Gadvan
-        : ENGINE_SPEC_V21.formations.Sarvak;
-    const c = baseSpec.bilinear_coeffs_P_barsa_T_C;
     const p = pBara[i];
     const t = tC[i];
-
-    let bo = Math.max(1.001, evalBilinear(c.Bo, p, t));
-    const rs = Math.max(0.0, evalBilinear(c.Rs, p, t));
-    const eg = Math.max(0.5, evalBilinear(c.Eg, p, t));
-    const rhoWLine = Math.max(950.0, evalBilinear(c.rho_w_kgm3, p, t));
-
-    let rO = baseSpec.rho_o_sc_kgm3;
-    let rG = baseSpec.rho_g_sc_kgm3;
-    let rW = baseSpec.rho_w_sc_kgm3;
-
-    if (fName === "custom" || config.useLabAnchorPrior) {
-      rO = labRhoO;
-      rW = labRhoW;
-      rG = labRhoG;
-      if (aux.labBoRb > 1.0 && aux.labBoRb < 2.5 && fName === "custom") {
-        // Scale bilinear Bo gently around user's Lab Bo anchor
-        const boRef = Math.max(1.001, evalBilinear(c.Bo, 8.3, 50.0));
-        bo = Math.max(1.001, bo * (aux.labBoRb / boRef));
-      }
+    if (presetSpec) {
+      const c = presetSpec.bilinear_coeffs_P_barsa_T_C;
+      const bo = Math.max(1.001, evalBilinear(c.Bo, p, t));
+      const rs = Math.max(0.0, evalBilinear(c.Rs, p, t));
+      const eg = Math.max(0.5, evalBilinear(c.Eg, p, t));
+      const rhoWLine = Math.max(950.0, evalBilinear(c.rho_w_kgm3, p, t));
+      const bw = config.useLabAnchorPrior
+        ? evalUniversalBlackOilPvt(p, t, fluidProfile.apiGravity, fluidProfile.gasSg, fluidProfile.rhoWaterScKgM3).bw
+        : clamp(presetSpec.rho_w_sc_kgm3 / rhoWLine, 0.99, 1.08);
+      boArr[i] = bo;
+      rsArr[i] = rs;
+      bwArr[i] = bw;
+      qgFreeStd[i] = qgActM3d[i] * eg;
+      rhoOScArr[i] = fluidProfile.rhoOilScKgM3;
+      rhoGScArr[i] = fluidProfile.rhoGasScKgM3;
+      rhoWScArr[i] = fluidProfile.rhoWaterScKgM3;
+    } else {
+      const useLabBo = config.formationMode === "lab_anchored" && aux.labBoRb > 1.001 ? aux.labBoRb : undefined;
+      const useLabGor = config.formationMode === "lab_anchored" && aux.labGorScfBbl > 0 ? aux.labGorScfBbl : undefined;
+      const u = evalUniversalBlackOilPvt(
+        p,
+        t,
+        fluidProfile.apiGravity,
+        fluidProfile.gasSg,
+        fluidProfile.rhoWaterScKgM3,
+        useLabBo,
+        useLabGor
+      );
+      boArr[i] = u.bo;
+      rsArr[i] = u.rsSm3Sm3;
+      bwArr[i] = u.bw;
+      qgFreeStd[i] = qgActM3d[i] * u.eg;
+      rhoOScArr[i] = u.rhoOSc;
+      rhoGScArr[i] = u.rhoGSc;
+      rhoWScArr[i] = u.rhoWSc;
     }
-
-    boArr[i] = bo;
-    rsArr[i] = rs;
-    bwArr[i] = clamp(rW / rhoWLine, 0.96, 1.08);
-    qgFreeStd[i] = qgActM3d[i] * eg;
-    rhoOScArr[i] = rO;
-    rhoGScArr[i] = rG;
-    rhoWScArr[i] = rW;
   }
 
-  // 5. 5-State Fault Isolation State Machine (Strictly Causal)
-  const sm = ENGINE_SPEC_V21.fault_isolation_state_machine;
+  let outOfCalibrationWarning: string | null = null;
+  if (presetSpec) {
+    const medP = median(pBara);
+    const medT = median(tC);
+    const expectedLineRhoO = evalBilinear(presetSpec.bilinear_coeffs_P_barsa_T_C.rho_o_kgm3, medP, medT);
+    const medObsLineRhoO = median(rows.map((r) => r.oilDensity).filter((v) => v > 500 && v < 1100));
+    if (Number.isFinite(medObsLineRhoO) && Math.abs(medObsLineRhoO - expectedLineRhoO) > 35) {
+      outOfCalibrationWarning = `Selected preset "${config.formationMode}" expects line ρo ≈ ${expectedLineRhoO.toFixed(0)} kg/m³ at (${medP.toFixed(1)} bar, ${medT.toFixed(0)}°C), but meter reads ${medObsLineRhoO.toFixed(0)} kg/m³. Switch to "Universal Physics (Auto-Fluid)" for zero-bias inference.`;
+    }
+  }
+
+  const sm = ENGINE_SPEC_V22.fault_isolation_state_machine;
+  const wetGasThreshold = clamp(safeFinite(aux.wetGasGvfThreshold, 95.0), 50.0, 99.9);
+  const dpSamples = rows.map((r) => Math.abs(safeFinite(r.differentialPressure, 0))).filter((v) => v > 0);
+  const dpLooksLikeMbar = dpSamples.length === 0 || median(dpSamples) > 5.0;
   const states: CausalFaultState[] = new Array(n);
-  const frozenWin = sm.frozen_sensor_window_minutes;
 
   for (let i = 0; i < n; i++) {
     const r = rows[i];
-    const dpMbar = r.differentialPressure ?? 100.0;
-    const cond = r.conductivity ?? 0.0;
-    const wc = r.stdWatercut;
-    const gvf = r.actGVF;
+    const dpVal = r.differentialPressure !== null && Number.isFinite(r.differentialPressure) ? r.differentialPressure : 100.0;
+    const cond = safeFinite(r.conductivity, 0);
+    const wc = safeFinite(r.stdWatercut, 0);
+    const gvf = safeFinite(r.actGVF, 0);
 
-    // State 1: SHUT_IN_HOLD
-    if (mActTot[i] < sm.shut_in_min_m_act_kgd || Math.abs(dpMbar) < sm.shut_in_min_dp_mbar) {
+    const lowDp = dpLooksLikeMbar && Math.abs(dpVal) < sm.shut_in_min_dp_mbar;
+    if (mActTot[i] < sm.shut_in_min_m_act_kgd || lowDp) {
       states[i] = "SHUT_IN_HOLD";
       continue;
     }
 
-    // State 2: SENSOR_FAULT_HOLD (Roxar water-continuous WC > 55% frozen conductivity)
     let frozenCond = false;
-    if (i >= frozenWin - 1 && wc > sm.frozen_conductivity_min_wc_pct && cond > sm.frozen_conductivity_min_sm) {
+    if (wc > sm.frozen_conductivity_min_wc_pct && cond > sm.frozen_conductivity_min_sm) {
       let cMin = cond;
       let cMax = cond;
       let allWaterCont = true;
-      for (let k = i - frozenWin + 1; k <= i; k++) {
-        const ck = rows[k].conductivity ?? 0.0;
-        if (rows[k].stdWatercut <= sm.frozen_conductivity_min_wc_pct || ck <= sm.frozen_conductivity_min_sm) {
+      let spanElapsed = 0;
+      let countInWin = 0;
+      for (let k = i; k >= 0; k--) {
+        const dt = mins[i] - mins[k];
+        const ck = safeFinite(rows[k].conductivity, 0);
+        if (safeFinite(rows[k].stdWatercut, 0) <= sm.frozen_conductivity_min_wc_pct || ck <= sm.frozen_conductivity_min_sm) {
           allWaterCont = false;
           break;
         }
         if (ck < cMin) cMin = ck;
         if (ck > cMax) cMax = ck;
+        spanElapsed = dt;
+        countInWin++;
+        if (dt >= sm.frozen_sensor_window_minutes) break;
       }
-      if (allWaterCont && cMax - cMin < 1e-4) {
+      if (allWaterCont && countInWin >= 3 && spanElapsed >= sm.frozen_sensor_window_minutes && cMax - cMin < 1e-4) {
         frozenCond = true;
       }
     }
@@ -616,20 +958,18 @@ export function runAsmaryCausalEngineV21(
       continue;
     }
 
-    // State 3: WET_GAS_HOLD
-    if (gvf > config.wetGasGvfThresholdPct) {
+    if (gvf > wetGasThreshold) {
       states[i] = "WET_GAS_HOLD";
       continue;
     }
 
-    // State 4: TRANSIENT_HOLD (choke jump, emulsion flip, or spike glitch)
     let isTransient = false;
     if (i > 0) {
       const prev = rows[i - 1];
-      const dpPrev = Math.max(1.0, Math.abs(prev.differentialPressure ?? 100.0));
-      const dpRelJump = Math.abs(dpMbar - (prev.differentialPressure ?? 100.0)) / dpPrev;
+      const prevDp = prev.differentialPressure !== null && Number.isFinite(prev.differentialPressure) ? prev.differentialPressure : 100.0;
+      const dpRelJump = Math.abs(dpVal - prevDp) / Math.max(1.0, Math.abs(prevDp));
       const pJumpPsi = Math.abs(pBara[i] - pBara[i - 1]) * BARA_TO_PSI;
-      const wcJump = Math.abs(wc - prev.stdWatercut);
+      const wcJump = Math.abs(wc - safeFinite(prev.stdWatercut, wc));
       const errJump = Math.abs(rawErrArr[i] - rawErrArr[i - 1]);
 
       if (
@@ -644,10 +984,9 @@ export function runAsmaryCausalEngineV21(
     states[i] = isTransient ? "TRANSIENT_HOLD" : "ACTIVE_PVT_CAL";
   }
 
-  // 6. Causal Sliding-Window Huber-MAP + CUSUM + LKG Spike Guard
-  const winLen = Math.max(4, Math.round(config.windowMinutes));
-  const lkgMaxErr = Math.max(2.0, config.lkgMaxErrPct);
-  const opt = ENGINE_SPEC_V21.causal_optimizer;
+  const winMinutes = Math.max(2.0, safeFinite(config.windowMinutes, 15.0));
+  const lkgMaxErr = Math.max(2.0, safeFinite(config.lkgMaxErrPct, 10.0));
+  const opt = ENGINE_SPEC_V22.causal_optimizer;
 
   let theta: [number, number, number] = [1.0, 1.0, 1.0];
   let healthyBuf: number[] = [];
@@ -656,6 +995,7 @@ export function runAsmaryCausalEngineV21(
   let hasLkg = false;
   let lkgQo = 0;
   let lkgQw = 0;
+  let lkgQgScfd = 0;
   let lkgErr = 0;
   let lkgClampedCount = 0;
   let cusumResetCount = 0;
@@ -676,10 +1016,11 @@ export function runAsmaryCausalEngineV21(
     const mW = qwSM3d * rhoWScArr[t];
     const mG = qgTotSM3d * rhoGScArr[t];
     const mS = mO + mW + mG;
-    const errT = mActTot[t] > 1e-6 ? ((mS - mActTot[t]) / mActTot[t]) * 100.0 : 0.0;
+    const errT = mS > 1e-6 ? ((mActTot[t] - mS) / mS) * 100.0 : 0.0;
 
     let qoSbpd = qoSM3d / BBL_TO_M3;
     let qwSbpd = qwSM3d / BBL_TO_M3;
+    let qgCorrScfd = qgTotSM3d * M3_TO_FT3;
     let guardedErr = errT;
     let lkgClamped = false;
 
@@ -691,6 +1032,7 @@ export function runAsmaryCausalEngineV21(
     ) {
       qoSbpd = lkgQo;
       qwSbpd = lkgQw;
+      qgCorrScfd = lkgQgScfd;
       guardedErr = lkgErr;
       lkgClamped = true;
       lkgClampedCount++;
@@ -698,11 +1040,10 @@ export function runAsmaryCausalEngineV21(
 
     const qoCorrM3d = qoSbpd * BBL_TO_M3;
     const qwCorrM3d = qwSbpd * BBL_TO_M3;
-    const qgCorrM3d = qgFreeStd[t] + qoCorrM3d * rsArr[t];
-    const qgCorrScfd = qgCorrM3d * M3_TO_FT3;
+    const qgCorrM3d = qgCorrScfd * FT3_TO_M3;
     const liqTot = qoSbpd + qwSbpd;
-    const wcCorr = liqTot > 1e-6 ? (qwSbpd / liqTot) * 100.0 : rows[t].stdWatercut;
-    const gorCorr = qoSbpd > 1e-3 ? qgCorrScfd / qoSbpd : rows[t].gor;
+    const wcCorr = liqTot > 1e-6 ? (qwSbpd / liqTot) * 100.0 : safeFinite(rows[t].stdWatercut, 0);
+    const gorCorr = qoSbpd > 1e-3 ? qgCorrScfd / qoSbpd : safeFinite(rows[t].gor, 0);
 
     const mOCorr = qoCorrM3d * (theta[1] * rhoOScArr[t]);
     const mWCorr = qwCorrM3d * rhoWScArr[t];
@@ -711,7 +1052,7 @@ export function runAsmaryCausalEngineV21(
     outRows[t] = {
       idx: rows[t].idx,
       state: st,
-      activeFormation: activeForm[t],
+      activeFluidBasis: fluidProfile.sourceLabel,
       rawMassErrPct: rawErrArr[t],
       guardedMassErrPct: guardedErr,
       qoCorrectedSbpd: qoSbpd,
@@ -735,43 +1076,46 @@ export function runAsmaryCausalEngineV21(
     if (st === "ACTIVE_PVT_CAL") {
       lkgQo = qoSbpd;
       lkgQw = qwSbpd;
+      lkgQgScfd = qgCorrScfd;
       lkgErr = errT;
       hasLkg = true;
 
-      const formSwitched = t > 0 && activeForm[t] !== activeForm[t - 1];
       healthyBuf.push(t);
-      const dwell = healthyBuf.length;
-      if (dwell >= 3) {
+      const dwellMinutes = healthyBuf.length > 1 ? mins[t] - mins[healthyBuf[0]] : 0;
+      if (healthyBuf.length >= 3) {
         sPos = Math.max(0.0, sPos + errT - opt.cusum_slack_pct);
         sNeg = Math.max(0.0, sNeg - errT - opt.cusum_slack_pct);
       }
       const cusumTrip =
-        dwell >= opt.cusum_min_dwell_healthy_minutes &&
+        dwellMinutes >= opt.cusum_min_dwell_healthy_minutes &&
         (sPos > opt.cusum_threshold_pct || sNeg > opt.cusum_threshold_pct);
-      if (formSwitched || cusumTrip) {
-        if (cusumTrip) cusumResetCount++;
+      if (cusumTrip) {
+        cusumResetCount++;
         healthyBuf = [t];
         sPos = 0.0;
         sNeg = 0.0;
-        if (formSwitched) theta = [1.0, 1.0, 1.0];
       }
 
-      const winIdx = healthyBuf.slice(-winLen);
+      const cutoffMin = mins[t] - winMinutes;
+      while (healthyBuf.length > 2 && mins[healthyBuf[0]] < cutoffMin) {
+        healthyBuf.shift();
+      }
+
       if (
-        winIdx.length >= 2 &&
-        (cusumTrip || formSwitched || winIdx.length <= 4 || healthyBuf.length % 3 === 0)
+        healthyBuf.length >= 2 &&
+        (cusumTrip || healthyBuf.length <= 4 || healthyBuf.length % 3 === 0)
       ) {
         theta = solveCausalWindowMapZeroDep(
-          winIdx.map((i) => qoActM3d[i]),
-          winIdx.map((i) => qwActM3d[i]),
-          winIdx.map((i) => qgFreeStd[i]),
-          winIdx.map((i) => mActTot[i]),
-          winIdx.map((i) => boArr[i]),
-          winIdx.map((i) => rsArr[i]),
-          winIdx.map((i) => bwArr[i]),
-          winIdx.map((i) => rhoOScArr[i]),
-          winIdx.map((i) => rhoGScArr[i]),
-          winIdx.map((i) => rhoWScArr[i]),
+          healthyBuf.map((i) => qoActM3d[i]),
+          healthyBuf.map((i) => qwActM3d[i]),
+          healthyBuf.map((i) => qgFreeStd[i]),
+          healthyBuf.map((i) => mActTot[i]),
+          healthyBuf.map((i) => boArr[i]),
+          healthyBuf.map((i) => rsArr[i]),
+          healthyBuf.map((i) => bwArr[i]),
+          healthyBuf.map((i) => rhoOScArr[i]),
+          healthyBuf.map((i) => rhoGScArr[i]),
+          healthyBuf.map((i) => rhoWScArr[i]),
           theta,
           config.huberFScalePct
         );
@@ -779,8 +1123,7 @@ export function runAsmaryCausalEngineV21(
     }
   }
 
-  // 7. Compute Summary KPIs & True Deduplicated Allocation Deltas
-  const tol = config.apiTolerancePct;
+  const tol = clamp(safeFinite(config.apiTolerancePct, 1.5), 0.1, 25.0);
   let healthyCount = 0;
   let rawPass = 0;
   let guardPass = 0;
@@ -789,12 +1132,11 @@ export function runAsmaryCausalEngineV21(
   let cumOilRaw = 0;
   let cumOilCorr = 0;
   let cumWatRaw = 0;
+  let cumWatHealed = 0;
   let cumWatCorr = 0;
-  const formCounts: Record<string, number> = {};
 
   for (let i = 0; i < n; i++) {
     const o = outRows[i];
-    formCounts[o.activeFormation] = (formCounts[o.activeFormation] ?? 0) + 1;
     if (o.state === "ACTIVE_PVT_CAL") {
       healthyCount++;
       const ar = Math.abs(o.rawMassErrPct);
@@ -805,16 +1147,14 @@ export function runAsmaryCausalEngineV21(
       guardAbsSum += ag;
     }
     if (i > 0) {
-      const dtDay = Math.max(0, rows[i].minutesFromStart - rows[i - 1].minutesFromStart) / 1440;
-      cumOilRaw += 0.5 * (rows[i - 1].stdOil + rows[i].stdOil) * dtDay;
+      const dtDay = Math.max(0, mins[i] - mins[i - 1]) / 1440;
+      cumOilRaw += 0.5 * (safeFinite(rows[i - 1].stdOil) + safeFinite(rows[i].stdOil)) * dtDay;
       cumOilCorr += 0.5 * (outRows[i - 1].qoCorrectedSbpd + o.qoCorrectedSbpd) * dtDay;
-      cumWatRaw += 0.5 * (colAudit.qwHealedSbpd[i - 1] + colAudit.qwHealedSbpd[i]) * dtDay;
+      cumWatRaw += 0.5 * (safeFinite(rows[i - 1].stdWater) + safeFinite(rows[i].stdWater)) * dtDay;
+      cumWatHealed += 0.5 * (colAudit.qwHealedSbpd[i - 1] + colAudit.qwHealedSbpd[i]) * dtDay;
       cumWatCorr += 0.5 * (outRows[i - 1].qwCorrectedSbpd + o.qwCorrectedSbpd) * dtDay;
     }
   }
-
-  const dominantFormation =
-    Object.entries(formCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "Sarvak";
 
   return {
     rows: outRows,
@@ -827,7 +1167,8 @@ export function runAsmaryCausalEngineV21(
       rawHealthyMaePct: healthyCount > 0 ? rawAbsSum / healthyCount : 0,
       guardedHealthyMaePct: healthyCount > 0 ? guardAbsSum / healthyCount : 0,
       stateCounts: emptyCounts,
-      dominantFormation,
+      dominantFluidBasis: fluidProfile.sourceLabel,
+      fluidProfile,
       waterColumnHealed: colAudit.waterColumnHealed,
       waterColumnReason: colAudit.reason,
       impliedBrineRhoRawKgM3: colAudit.impliedBrineRaw,
@@ -838,8 +1179,9 @@ export function runAsmaryCausalEngineV21(
       cumOilCorrSbbl: cumOilCorr,
       cumOilDeltaSbbl: cumOilCorr - cumOilRaw,
       cumWaterRawSbbl: cumWatRaw,
+      cumWaterHealedSbbl: cumWatHealed,
       cumWaterCorrSbbl: cumWatCorr,
-      cumWaterDeltaSbbl: cumWatCorr - cumWatRaw,
+      cumWaterDeltaSbbl: cumWatCorr - cumWatHealed,
       datasetFingerprint: computeDatasetFingerprint(rows),
       outOfCalibrationWarning,
     },

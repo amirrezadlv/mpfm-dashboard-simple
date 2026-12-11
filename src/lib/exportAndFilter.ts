@@ -1,7 +1,8 @@
 /**
  * Time-window filtering, brush-range filtering, and RFC-4180 CSV export for
  * reconciled + derived MPFM data, plus Roxar 30-Column Original/Corrected CSV
- * and Full Causal Engine v2.1 Audit CSV exports.
+ * (strictly normalized to psig / °F matching headers for lossless re-import)
+ * and Full Causal Engine v2.2 Audit CSV exports.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -36,6 +37,10 @@ export function filterRowsByBrushRange(
   return subset.length > 0 ? subset : rows;
 }
 
+function safeIsoTimestamp(d: Date): string {
+  return Number.isFinite(d.getTime()) ? d.toISOString() : "";
+}
+
 function escapeCsvCell(v: unknown): string {
   if (v === null || v === undefined) return "";
   const s =
@@ -44,7 +49,7 @@ function escapeCsvCell(v: unknown): string {
         ? String(Number(v.toFixed(6)))
         : ""
       : String(v);
-  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+  if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
@@ -98,7 +103,7 @@ export function exportDerivedRowsToCsv(derived: DerivedRow[]): string {
   for (const d of derived) {
     const r = d.row;
     const vals = [
-      r.timestamp.toISOString(),
+      safeIsoTimestamp(r.timestamp),
       r.pressureBara,
       r.temperatureC,
       r.stdOil,
@@ -132,7 +137,7 @@ export function exportDerivedRowsToCsv(derived: DerivedRow[]): string {
   return lines.join("\n") + "\n";
 }
 
-/** Exact 30-column Roxar panel-import-ready CSV headers. */
+/** Exact 30-column Roxar panel-import-ready CSV headers (strictly psig & °F). */
 export const ROXAR_30_COL_HEADERS = [
   "Date & Time",
   "Pressure (psig)",
@@ -168,9 +173,8 @@ export const ROXAR_30_COL_HEADERS = [
 
 /**
  * Exports an exact 30-column Roxar panel-import-ready CSV.
- * When `useEngineCorrected = false`, preserves original raw meter values 100% untouched.
- * When `useEngineCorrected = true`, writes physically consistent Engine v2.1 corrected
- * standard rates (including Col 19 healed water), masses, WC, GOR, and cumulative totals.
+ * Always normalizes Pressure to psig and Temperature to °F to match ROXAR_30_COL_HEADERS
+ * so re-importing a bara/°C source file never suffers a 14.5× unit corruption.
  */
 export function exportRoxar30ColCsv(
   derived: DerivedRow[],
@@ -178,9 +182,9 @@ export function exportRoxar30ColCsv(
   useEngineCorrected: boolean
 ): string {
   const lines = [ROXAR_30_COL_HEADERS.join(",")];
-  let accumOilCorr = 0;
-  let accumGasCorr = 0;
-  let accumWaterCorr = 0;
+  let accumOilCorr = derived[0]?.row.stdAccumOil ?? 0;
+  let accumGasCorr = derived[0]?.row.stdAccumGas ?? 0;
+  let accumWaterCorr = derived[0]?.row.stdAccumWater ?? 0;
 
   for (let i = 0; i < derived.length; i++) {
     const r = derived[i].row;
@@ -195,10 +199,17 @@ export function exportRoxar30ColCsv(
       accumWaterCorr += 0.5 * ((prevC?.qwCorrectedSbpd ?? prevRow.stdWater) + c.qwCorrectedSbpd) * dtDay;
     }
 
+    const pressurePsig = Number.isFinite(r.pressureBara)
+      ? r.pressureBara * 14.5037738 - 14.6959
+      : r.pressureRaw;
+    const tempF = Number.isFinite(r.temperatureC)
+      ? r.temperatureC * 1.8 + 32
+      : r.temperatureRaw;
+
     const vals = [
-      r.timestamp.toISOString(),
-      r.pressureRaw,
-      r.temperatureRaw,
+      safeIsoTimestamp(r.timestamp),
+      pressurePsig,
+      tempF,
       r.differentialPressure,
       r.permittivity,
       r.conductivity,
@@ -233,7 +244,7 @@ export function exportRoxar30ColCsv(
 }
 
 /**
- * Exports a side-by-side Raw vs. Causal Engine v2.1 Audit CSV containing both
+ * Exports a side-by-side Raw vs. Causal Engine v2.2 Audit CSV containing both
  * untouched meter measurements and engine-corrected values, 5-state flags, and multipliers.
  */
 export function exportCausalAuditCsv(
@@ -243,7 +254,7 @@ export function exportCausalAuditCsv(
   const headers = [
     "Timestamp",
     "Engine_State",
-    "Active_Formation",
+    "Active_Fluid_Basis",
     "Col19_Healed",
     "LKG_Clamped",
     "Raw_Std_Oil_SBPD",
@@ -270,9 +281,9 @@ export function exportCausalAuditCsv(
     const r = d.row;
     const c = causalByIdx.get(r.idx);
     const vals = [
-      r.timestamp.toISOString(),
+      safeIsoTimestamp(r.timestamp),
       c?.state ?? "N/A",
-      c?.activeFormation ?? "N/A",
+      c?.activeFluidBasis ?? "N/A",
       c?.col19Healed ? "TRUE" : "FALSE",
       c?.lkgClamped ? "TRUE" : "FALSE",
       r.stdOil,
@@ -310,7 +321,7 @@ export function triggerRoxar30ColDownload(
   filename?: string
 ): void {
   const defaultName = useEngineCorrected
-    ? "mpfm_roxar_30col_engine_v2_1_corrected.csv"
+    ? "mpfm_roxar_30col_engine_v2_2_corrected.csv"
     : "mpfm_roxar_30col_raw_original.csv";
   downloadCsvString(exportRoxar30ColCsv(derived, causalByIdx, useEngineCorrected), filename ?? defaultName);
 }
@@ -318,7 +329,7 @@ export function triggerRoxar30ColDownload(
 export function triggerCausalAuditDownload(
   derived: DerivedRow[],
   causalByIdx: Map<number, CausalRowOutput>,
-  filename = "mpfm_causal_engine_v2_1_audit_comparison.csv"
+  filename = "mpfm_causal_engine_v2_2_audit_comparison.csv"
 ): void {
   downloadCsvString(exportCausalAuditCsv(derived, causalByIdx), filename);
 }

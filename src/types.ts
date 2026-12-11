@@ -1,6 +1,6 @@
 /**
  * Multiphase Flow Meter (MPFM) Data Analysis Dashboard
- * Core type definitions (v5.1 + Causal Engine v2.1.0).
+ * Core type definitions (v5.2 + Zero-Bias Universal Causal Engine v2.2.0).
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -10,7 +10,7 @@ export interface MpfmRow {
   idx: number;
   /** Parsed timestamp (falls back to index-based synthetic time if unavailable) */
   timestamp: Date;
-  /** Minutes elapsed since first sample (used for "last 10 minutes" windows) */
+  /** Minutes elapsed since first sample (used for time windows and causal dwell) */
   minutesFromStart: number;
 
   // --- Process conditions ---
@@ -116,14 +116,20 @@ export interface AuxParams {
   labBoRb: number; // reference lab Bo (rb/stb)
   labSampleDate: string;
 
-  // Wet-gas boundary threshold used in GVF chart, %
+  // Wet-gas boundary threshold used in GVF chart & Causal Engine, %
   wetGasGvfThreshold: number;
 
   // Whether Std. Gas represents free gas only or total (free + solution Rs*Qo) gas
   gasBasis: GasBasisMode;
 }
 
-export type CausalFormationMode = "auto" | "Sarvak" | "Gadvan" | "custom";
+/**
+ * Field-agnostic fluid basis modes:
+ * - "universal" (DEFAULT): Zero-bias Standing/Sutton-Papay/McCain thermodynamics with causal telemetry fluid inference
+ * - "lab_anchored": Universal thermodynamics locked to user's Setup Lab Test Data (API, Salinity, Bo, GOR)
+ * - "Sarvak" / "Gadvan": Strictly opt-in regional EOS presets
+ */
+export type CausalFormationMode = "universal" | "lab_anchored" | "Sarvak" | "Gadvan";
 
 export type CausalFaultState =
   | "ACTIVE_PVT_CAL"
@@ -132,7 +138,7 @@ export type CausalFaultState =
   | "TRANSIENT_HOLD"
   | "SENSOR_FAULT_HOLD";
 
-/** User-configurable inputs for Asmary Online Causal Engine v2.1.0 (edited in Setup tab). */
+/** User-configurable inputs for Asmary Online Causal Engine v2.2.0 (edited in Setup tab). */
 export interface CausalEngineConfig {
   formationMode: CausalFormationMode;
   useLabAnchorPrior: boolean;
@@ -140,9 +146,6 @@ export interface CausalEngineConfig {
   enableLkgSpikeGuard: boolean;
   windowMinutes: number;
   huberFScalePct: number;
-  wetGasGvfThresholdPct: number;
   lkgMaxErrPct: number;
-  formationSwitchRhoKgM3: number;
-  formationSwitchHysteresisMin: number;
   apiTolerancePct: number;
 }

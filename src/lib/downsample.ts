@@ -1,6 +1,7 @@
 /**
- * Index-stride downsampling, adaptive time-bucket bar aggregation, and
- * timestamp-anchored brush-index resolution for persistent live time locking.
+ * Index-stride downsampling (preserving latest live point), adaptive time-bucket
+ * bar aggregation, and timestamp-anchored brush-index resolution for persistent
+ * live time locking.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -9,6 +10,8 @@ export function downsample<T>(arr: T[], maxPoints = 400): T[] {
   const stride = Math.ceil(arr.length / maxPoints);
   const out: T[] = [];
   for (let i = 0; i < arr.length; i += stride) out.push(arr[i]);
+  const last = arr[arr.length - 1];
+  if (out[out.length - 1] !== last) out.push(last);
   return out;
 }
 
