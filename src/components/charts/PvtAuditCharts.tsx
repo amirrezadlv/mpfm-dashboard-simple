@@ -1,5 +1,5 @@
 /**
- * PVT audit charts (v5.0 - 100% Non-Circular Scientific Suite):
+ * PVT audit charts (v5.0 + Asmary Causal Engine v2.1.0 non-destructive overlay):
  * 1. API MPMS Ch. 20.3 Act-vs-Std Mass-Balance Closure (physical conservation law)
  * 2. External Lab vs Meter Benchmark (API->rho_o, Salinity->rho_w, BS&W, Lab GOR, Lab Bo + sample age)
  * 3. Measured GOR vs External Lab GOR (point-by-point time-series, zero guessed Rs/Bg lines)
@@ -35,6 +35,7 @@ import { AxisUnitHeader } from "./AxisUnitHeader";
 const numFormatter = (v: unknown): string => (typeof v === "number" ? String(round(v, 4)) : String(v ?? ""));
 
 export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
+  const { causalEngineEnabled, causalByIdx, causalResult } = useAppData();
   const spanMin =
     data.length > 1
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
@@ -45,17 +46,59 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
   );
   const chartData = useMemo(
     () =>
-      downsample(data, 300).map((d) => ({
-        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
-        errPct: round(d.massBalanceErrorPct, 2),
-      })),
-    [data, spanMin]
+      downsample(data, 300).map((d) => {
+        const c = causalEngineEnabled ? causalByIdx.get(d.row.idx) : undefined;
+        return {
+          t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
+          errPct: round(d.massBalanceErrorPct, 2),
+          errCorrPct: c && Number.isFinite(c.guardedMassErrPct) ? round(c.guardedMassErrPct, 2) : undefined,
+        };
+      }),
+    [data, spanMin, causalEngineEnabled, causalByIdx]
   );
+
+  const cs = causalResult.summary;
+
   return (
     <ChartCard
       title="API MPMS 20.3 Mass-Balance Closure"
-      subtitle={`[API 20.3 PVT CHECK] (Actual Mass − Standard Mass) / Standard Mass (%) · mean = ${meanErr >= 0 ? "+" : ""}${meanErr}% (±5% tolerance)`}
+      subtitle={
+        `[API 20.3 PVT CHECK] (Actual Mass − Standard Mass) / Standard Mass (%) · raw mean = ${meanErr >= 0 ? "+" : ""}${meanErr}%` +
+        (causalEngineEnabled
+          ? ` · Engine v2.1 Healthy Pass: ${cs.guardedHealthyPassPct.toFixed(1)}% (MAE ${cs.guardedHealthyMaePct.toFixed(2)}%)`
+          : " (±5% tolerance)")
+      }
     >
+      {causalEngineEnabled && cs.rowCount > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-sm border border-[#0f766e]/30 bg-[#f0fdfa] px-2.5 py-1.5 text-[10.5px] text-[#115e59] dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200">
+          <span className="font-bold">5-State Isolation ({cs.dominantFormation}):</span>
+          <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200">
+            ACTIVE {cs.stateCounts.ACTIVE_PVT_CAL}
+          </span>
+          <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-amber-900 dark:bg-amber-900/50 dark:text-amber-200">
+            TRANSIENT {cs.stateCounts.TRANSIENT_HOLD}
+          </span>
+          <span className="rounded bg-orange-100 px-1.5 py-0.5 font-mono text-orange-900 dark:bg-orange-900/50 dark:text-orange-200">
+            WET_GAS {cs.stateCounts.WET_GAS_HOLD}
+          </span>
+          <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-rose-900 dark:bg-rose-900/50 dark:text-rose-200">
+            SENSOR_FAULT {cs.stateCounts.SENSOR_FAULT_HOLD}
+          </span>
+          <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-slate-800 dark:bg-slate-700 dark:text-slate-200">
+            SHUT_IN {cs.stateCounts.SHUT_IN_HOLD}
+          </span>
+          {cs.waterColumnHealed && (
+            <span className="rounded bg-teal-700 px-1.5 py-0.5 font-semibold text-white">
+              Col 19 Healed
+            </span>
+          )}
+          {cs.lkgClampedCount > 0 && (
+            <span className="rounded bg-purple-100 px-1.5 py-0.5 font-mono text-purple-900 dark:bg-purple-900/50 dark:text-purple-200">
+              LKG Guarded: {cs.lkgClampedCount}
+            </span>
+          )}
+        </div>
+      )}
       <ResponsiveContainer width="100%" height={295}>
         <ComposedChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 18, left: 12, bottom: 4 }}>
           <CartesianGrid stroke={CHART.grid} strokeDasharray="4 4" strokeOpacity={0.6} vertical={false} />
@@ -71,6 +114,9 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
           <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: unknown) => `${numFormatter(v)}%`} />
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
           <ReferenceArea y1={-3} y2={3} fill={CHART.oil} fillOpacity={0.08} ifOverflow="extendDomain" />
+          {causalEngineEnabled && (
+            <ReferenceArea y1={-1.5} y2={1.5} fill={CHART.teal} fillOpacity={0.1} ifOverflow="extendDomain" />
+          )}
           <ReferenceLine y={5} stroke={CHART.danger} strokeDasharray="5 3" label={{ value: "+5% limit", fill: CHART.danger, fontSize: 10.5, position: "insideTopRight" }} />
           <ReferenceLine y={-5} stroke={CHART.danger} strokeDasharray="5 3" label={{ value: "−5% limit", fill: CHART.danger, fontSize: 10.5, position: "insideBottomRight" }} />
           <ReferenceLine y={0} stroke={CHART.axis} strokeWidth={1.2} />
@@ -85,6 +131,18 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
             activeDot={{ r: 5, fill: CHART.water, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
+          {causalEngineEnabled && (
+            <Line
+              type="monotone"
+              dataKey="errCorrPct"
+              name="Engine v2.1 Guarded Error (%)"
+              stroke={CHART.oil}
+              strokeWidth={2}
+              dot={false}
+              activeDot={{ r: 4.5, fill: CHART.oil, stroke: "#fff", strokeWidth: 1.5 }}
+              isAnimationActive={false}
+            />
+          )}
         </ComposedChart>
       </ResponsiveContainer>
     </ChartCard>
@@ -161,7 +219,7 @@ export const ExternalLabBenchmarkChart: React.FC<{ data: DerivedRow[] }> = ({ da
 };
 
 export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux, unitSystem } = useAppData();
+  const { aux, unitSystem, causalEngineEnabled, causalByIdx } = useAppData();
   const isSi = unitSystem === "si";
   const gorFactor = isSi ? SCF_BBL_TO_SM3_SM3 : 1;
   const gorUnit = isSi ? "Sm³/Sm³" : "scf/bbl";
@@ -179,11 +237,15 @@ export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
       : 0;
   const chartData = useMemo(
     () =>
-      downsample(data, 300).map((d) => ({
-        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
-        gorMeasured: round(d.row.gor * gorFactor, 2),
-      })),
-    [data, spanMin, gorFactor]
+      downsample(data, 300).map((d) => {
+        const c = causalEngineEnabled ? causalByIdx.get(d.row.idx) : undefined;
+        return {
+          t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
+          gorMeasured: round(d.row.gor * gorFactor, 2),
+          gorCorr: c && Number.isFinite(c.gorCorrectedScfBbl) ? round(c.gorCorrectedScfBbl * gorFactor, 2) : undefined,
+        };
+      }),
+    [data, spanMin, gorFactor, causalEngineEnabled, causalByIdx]
   );
 
   const labSuffix =
@@ -229,6 +291,18 @@ export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
             activeDot={{ r: 5, fill: CHART.water, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
+          {causalEngineEnabled && (
+            <Line
+              type="monotone"
+              dataKey="gorCorr"
+              name={`Engine v2.1 GOR (${gorUnit})`}
+              stroke={CHART.teal}
+              strokeWidth={1.8}
+              strokeDasharray="4 3"
+              dot={false}
+              isAnimationActive={false}
+            />
+          )}
         </ComposedChart>
       </ResponsiveContainer>
     </ChartCard>
@@ -236,7 +310,7 @@ export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
 };
 
 export const BoAndDensityAnchorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux } = useAppData();
+  const { aux, causalEngineEnabled, causalByIdx } = useAppData();
   const drift = useMemo(() => summarizeBoAndDensityDrift(data, aux), [data, aux]);
   const spanMin =
     data.length > 1
@@ -245,12 +319,16 @@ export const BoAndDensityAnchorChart: React.FC<{ data: DerivedRow[] }> = ({ data
 
   const chartData = useMemo(
     () =>
-      downsample(data, 300).map((d) => ({
-        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
-        boMeasured: d.row.stdOil > 0 ? round(d.boMeasured, 4) : null,
-        oilDensity: d.row.oilDensity > 0 ? round(d.row.oilDensity, 1) : null,
-      })),
-    [data, spanMin]
+      downsample(data, 300).map((d) => {
+        const c = causalEngineEnabled ? causalByIdx.get(d.row.idx) : undefined;
+        return {
+          t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
+          boMeasured: d.row.stdOil > 0 ? round(d.boMeasured, 4) : null,
+          boCorr: c && Number.isFinite(c.boEff) ? round(c.boEff, 4) : undefined,
+          oilDensity: d.row.oilDensity > 0 ? round(d.row.oilDensity, 1) : null,
+        };
+      }),
+    [data, spanMin, causalEngineEnabled, causalByIdx]
   );
 
   const boSummary =
@@ -324,6 +402,19 @@ export const BoAndDensityAnchorChart: React.FC<{ data: DerivedRow[] }> = ({ data
             activeDot={{ r: 5, fill: CHART.accent, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
+          {causalEngineEnabled && (
+            <Line
+              yAxisId="bo"
+              type="monotone"
+              dataKey="boCorr"
+              name="Engine v2.1 Bo (eff)"
+              stroke={CHART.purple}
+              strokeWidth={1.8}
+              strokeDasharray="4 3"
+              dot={false}
+              isAnimationActive={false}
+            />
+          )}
           <Line
             yAxisId="dens"
             type="monotone"

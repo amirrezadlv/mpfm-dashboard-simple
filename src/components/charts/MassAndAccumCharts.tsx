@@ -1,6 +1,7 @@
 /**
- * MPFM Extended Log Channel Charts (v4.4.1):
- * 1. Cumulative Produced Volumes (Std. Accum. Oil / Water / Gas with trapezoidal fallback)
+ * MPFM Extended Log Channel Charts (v4.4.1 + Causal Engine v2.1.0 non-destructive overlay):
+ * 1. Cumulative Produced Volumes (Std. Accum. Oil / Water / Gas with trapezoidal fallback
+ *    + Engine v2.1 corrected cumulative Oil/Water & allocation delta when enabled)
  * 2. Phase Mass Flowrate Breakdown & Std-vs-Act Total Mass Conservation Check (t/d)
  *    using symmetric paired totals from DerivedRow (pvt.ts) for 100% parity with API 20.3 QC.
  *
@@ -27,7 +28,7 @@ import ChartCard from "../ChartCard";
 import { AxisUnitHeader } from "./AxisUnitHeader";
 
 export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem } = useAppData();
+  const { unitSystem, causalEngineEnabled, causalByIdx } = useAppData();
   const isSi = unitSystem === "si";
   const liqFactor = isSi ? BBL_TO_M3 : 1;
   const gasFactor = isSi ? FT3_TO_M3 / 1000 : 1 / 1000; // scf -> kSm3 (SI) or MSCF (Field/Mixed)
@@ -39,18 +40,38 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
       ? data[data.length - 1].row.minutesFromStart - data[0].row.minutesFromStart
       : 0;
 
-  const { chartData, usingMeterAccum } = useMemo(() => {
+  const { chartData, usingMeterAccum, deltaOilDisp, deltaWatDisp } = useMemo(() => {
     const hasMeterAccum = data.some((d) => d.row.stdAccumOil !== null && d.row.stdAccumOil > 0);
     let integOil = 0;
     let integWat = 0;
     let integGas = 0;
+    const baseOilOffset = hasMeterAccum && data.length > 0 ? (data[0].row.stdAccumOil ?? 0) : 0;
+    const baseWatOffset = hasMeterAccum && data.length > 0 ? (data[0].row.stdAccumWater ?? 0) : 0;
+    let integOilCorr = baseOilOffset;
+    let integWatCorr = baseWatOffset;
+    let integOilRawRef = baseOilOffset;
+    let integWatRawRef = baseWatOffset;
 
     const fullSeries = data.map((d, idx) => {
-      if (!hasMeterAccum && idx > 0) {
+      const cCurr = causalEngineEnabled ? causalByIdx.get(d.row.idx) : undefined;
+      if (idx > 0) {
         const dtDay = Math.max(0, d.row.minutesFromStart - data[idx - 1].row.minutesFromStart) / 1440;
-        integOil += 0.5 * (data[idx - 1].row.stdOil + d.row.stdOil) * dtDay;
-        integWat += 0.5 * (data[idx - 1].row.stdWater + d.row.stdWater) * dtDay;
-        integGas += 0.5 * (data[idx - 1].row.stdGas + d.row.stdGas) * dtDay;
+        if (!hasMeterAccum) {
+          integOil += 0.5 * (data[idx - 1].row.stdOil + d.row.stdOil) * dtDay;
+          integWat += 0.5 * (data[idx - 1].row.stdWater + d.row.stdWater) * dtDay;
+          integGas += 0.5 * (data[idx - 1].row.stdGas + d.row.stdGas) * dtDay;
+        }
+        if (causalEngineEnabled) {
+          const cPrev = causalByIdx.get(data[idx - 1].row.idx);
+          const qOilPrev = cPrev ? cPrev.qoCorrectedSbpd : data[idx - 1].row.stdOil;
+          const qOilCurr = cCurr ? cCurr.qoCorrectedSbpd : d.row.stdOil;
+          const qWatPrev = cPrev ? cPrev.qwCorrectedSbpd : data[idx - 1].row.stdWater;
+          const qWatCurr = cCurr ? cCurr.qwCorrectedSbpd : d.row.stdWater;
+          integOilCorr += 0.5 * (qOilPrev + qOilCurr) * dtDay;
+          integWatCorr += 0.5 * (qWatPrev + qWatCurr) * dtDay;
+          integOilRawRef += 0.5 * (data[idx - 1].row.stdOil + d.row.stdOil) * dtDay;
+          integWatRawRef += 0.5 * (data[idx - 1].row.stdWater + d.row.stdWater) * dtDay;
+        }
       }
       const rawOil = hasMeterAccum ? (d.row.stdAccumOil ?? 0) : integOil;
       const rawWat = hasMeterAccum ? (d.row.stdAccumWater ?? 0) : integWat;
@@ -60,20 +81,30 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
         cumOil: Number((rawOil * liqFactor).toFixed(2)),
         cumWater: Number((rawWat * liqFactor).toFixed(2)),
         cumGasDisp: Number((rawGas * gasFactor).toFixed(3)),
+        cumOilCorr: causalEngineEnabled ? Number((integOilCorr * liqFactor).toFixed(2)) : undefined,
+        cumWaterCorr: causalEngineEnabled ? Number((integWatCorr * liqFactor).toFixed(2)) : undefined,
       };
     });
 
     const ds = downsample(fullSeries.map((pt, i) => ({ ...pt, _i: i })));
-    return { chartData: ds, usingMeterAccum: hasMeterAccum };
-  }, [data, spanMin, liqFactor, gasFactor]);
+    return {
+      chartData: ds,
+      usingMeterAccum: hasMeterAccum,
+      deltaOilDisp: Number(((integOilCorr - integOilRawRef) * liqFactor).toFixed(2)),
+      deltaWatDisp: Number(((integWatCorr - integWatRawRef) * liqFactor).toFixed(2)),
+    };
+  }, [data, spanMin, liqFactor, gasFactor, causalEngineEnabled, causalByIdx]);
 
   return (
     <ChartCard
       title="Cumulative Produced Volumes"
       subtitle={
-        usingMeterAccum
+        (usingMeterAccum
           ? `Direct MPFM accumulator channels: Std. Accum. Oil/Water (${liqUnit}) & Gas (${gasUnit})`
-          : `Time-integrated cumulative volumes: Oil/Water (${liqUnit}) & Gas (${gasUnit})`
+          : `Time-integrated cumulative volumes: Oil/Water (${liqUnit}) & Gas (${gasUnit})`) +
+        (causalEngineEnabled
+          ? ` · Engine v2.1 ΔOil: ${deltaOilDisp >= 0 ? "+" : ""}${deltaOilDisp} ${liqUnit}, ΔWater: ${deltaWatDisp >= 0 ? "+" : ""}${deltaWatDisp} ${liqUnit}`
+          : "")
       }
     >
       <ResponsiveContainer width="100%" height={295}>
@@ -101,6 +132,32 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "6px" }} />
           <Area yAxisId="liq" type="monotone" dataKey="cumOil" name={`Cum. Oil (${liqUnit})`} stroke={CHART.oil} fill={CHART.oil} fillOpacity={0.14} strokeWidth={1.85} />
           <Area yAxisId="liq" type="monotone" dataKey="cumWater" name={`Cum. Water (${liqUnit})`} stroke={CHART.water} fill={CHART.water} fillOpacity={0.12} strokeWidth={1.85} />
+          {causalEngineEnabled && (
+            <>
+              <Line
+                yAxisId="liq"
+                type="monotone"
+                dataKey="cumOilCorr"
+                name={`Engine v2.1 Cum. Oil (${liqUnit})`}
+                stroke={CHART.teal}
+                strokeWidth={2}
+                strokeDasharray="5 3"
+                dot={false}
+                isAnimationActive={false}
+              />
+              <Line
+                yAxisId="liq"
+                type="monotone"
+                dataKey="cumWaterCorr"
+                name={`Engine v2.1 Cum. Water (${liqUnit})`}
+                stroke={CHART.purple}
+                strokeWidth={2}
+                strokeDasharray="5 3"
+                dot={false}
+                isAnimationActive={false}
+              />
+            </>
+          )}
           <Line yAxisId="gas" type="monotone" dataKey="cumGasDisp" name={`Cum. Gas (${gasUnit})`} stroke={CHART.gas} strokeWidth={1.85} dot={false} />
         </ComposedChart>
       </ResponsiveContainer>
