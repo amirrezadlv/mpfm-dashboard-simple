@@ -65,6 +65,7 @@ function buildFieldRows(spec: SyntheticFieldSpec): MpfmRow[] {
   const rhoGLine = qgActM3d > 0 ? mGasTrue / qgActM3d : rhoGSc * spec.trueEg;
   const rhoMix = qTotM3d > 0 ? (mOilTrue + mWatTrue + mGasTrue) / qTotM3d : rhoOSc;
 
+  // Meter uses biased Bo to compute raw stdOil
   const qoMeterSbpd = qoActBpd / (spec.trueBo * spec.meterBoBiasFactor);
   const qwMeterSbpd = spec.corruptCol19 ? spec.qwTrueSbpd * 0.25 : spec.qwTrueSbpd;
   const qgMeterScfd = spec.qgTrueScfd;
@@ -231,7 +232,7 @@ describe("Asmary Zero-Bias Causal Engine v2.2.0", () => {
     const cleanLowWc = buildFieldRows({
       ...diverseFields[2],
       qoTrueSbpd: 3000,
-      qwTrueSbpd: 60,
+      qwTrueSbpd: 60, // 1.96% WC
       corruptCol19: false,
     });
     const resClean = runAsmaryCausalEngineV21(cleanLowWc, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG);
@@ -261,7 +262,7 @@ describe("Asmary Zero-Bias Causal Engine v2.2.0", () => {
   });
 
   it("normalizes bara/°C source rows to psig/°F in 30-col Roxar CSV export and anchors accumulators", () => {
-    const rows = buildFieldRows(diverseFields[2]);
+    const rows = buildFieldRows(diverseFields[2]); // pBara=55, tC=72
     const derived = rows.map((r) => computeDerivedRow(r, defaultAuxParams));
     const res = runAsmaryCausalEngineV21(rows, defaultAuxParams);
     const byIdx = new Map(res.rows.map((r) => [r.idx, r]));
@@ -293,5 +294,27 @@ describe("Asmary Zero-Bias Causal Engine v2.2.0", () => {
     const subset = rows.slice(10, 20);
     const subSum = summarizeCausalSubset(subset, byIdx, res.summary, 1.5);
     expect(subSum.rowCount).toBe(10);
+  });
+
+  it("infers stock-tank API accurately via Standing thermodynamic inversion when mass columns are absent", () => {
+    const baseRows = buildFieldRows(diverseFields[4]).map((r) => ({
+      ...r,
+      stdOilMass: null,
+      stdWaterMass: null,
+      stdGasMass: null,
+      actOilMass: null,
+      actWaterMass: null,
+      actGasMass: null,
+    }));
+    const res = runAsmaryCausalEngineV21(baseRows, { ...defaultAuxParams, rhoGasStd: 0.82 * 1.225 }, DEFAULT_CAUSAL_ENGINE_CONFIG);
+    expect(res.summary.fluidProfile.apiGravity).toBeGreaterThan(35);
+    expect(res.summary.fluidProfile.apiGravity).toBeLessThan(46);
+  });
+
+  it("keeps cumWaterHealedSbbl synchronized with the brushed subset in summarizeCausalSubset", () => {
+    const rows = buildFieldRows(diverseFields[2]);
+    const res = runAsmaryCausalEngineV21(rows, defaultAuxParams, DEFAULT_CAUSAL_ENGINE_CONFIG);
+    const sub = summarizeCausalSubset(rows.slice(0, 10), new Map(res.rows.map((r) => [r.idx, r])), res.summary, 1.5);
+    expect(sub.cumWaterHealedSbbl).toBeCloseTo(sub.cumWaterRawSbbl, 3);
   });
 });
