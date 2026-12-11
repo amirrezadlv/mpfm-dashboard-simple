@@ -1,6 +1,6 @@
 /**
  * Multiphase Flow Meter (MPFM) Data Analysis Dashboard
- * Core type definitions.
+ * Core type definitions (v5.1 + Causal Engine v2.1.0).
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
@@ -121,4 +121,28 @@ export interface AuxParams {
 
   // Whether Std. Gas represents free gas only or total (free + solution Rs*Qo) gas
   gasBasis: GasBasisMode;
+}
+
+export type CausalFormationMode = "auto" | "Sarvak" | "Gadvan" | "custom";
+
+export type CausalFaultState =
+  | "ACTIVE_PVT_CAL"
+  | "WET_GAS_HOLD"
+  | "SHUT_IN_HOLD"
+  | "TRANSIENT_HOLD"
+  | "SENSOR_FAULT_HOLD";
+
+/** User-configurable inputs for Asmary Online Causal Engine v2.1.0 (edited in Setup tab). */
+export interface CausalEngineConfig {
+  formationMode: CausalFormationMode;
+  useLabAnchorPrior: boolean;
+  enableColumn19SelfHeal: boolean;
+  enableLkgSpikeGuard: boolean;
+  windowMinutes: number;
+  huberFScalePct: number;
+  wetGasGvfThresholdPct: number;
+  lkgMaxErrPct: number;
+  formationSwitchRhoKgM3: number;
+  formationSwitchHysteresisMin: number;
+  apiTolerancePct: number;
 }

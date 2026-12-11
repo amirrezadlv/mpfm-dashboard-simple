@@ -2,16 +2,22 @@
  * Global application state: dataset, time-window filtering, persistent
  * timestamp-anchored brush range lock (propagated across KPIs, diagnostics,
  * CSV export, and all charts), unit system, theme mode (Engineering Light Gray /
- * Control-Room Charcoal), live presets, meter health diagnostics, and
- * single-pass derived-row memoization.
+ * Control-Room Charcoal), live presets, meter health diagnostics,
+ * single-pass derived-row memoization, and Asmary Causal Engine v2.1.0 toggle & state.
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { AuxParams, DatasetMeta, MpfmRow } from "../types";
+import type { AuxParams, CausalEngineConfig, DatasetMeta, MpfmRow } from "../types";
 import { defaultAuxParams } from "../data/defaultsAux";
 import { loadExcelFile, loadGoogleSheet, loadSampleDataset } from "../lib/ingest";
 import { computeDerivedRow, type DerivedRow } from "../lib/pvt";
+import {
+  DEFAULT_CAUSAL_ENGINE_CONFIG,
+  runAsmaryCausalEngineV21,
+  type CausalEngineResult,
+  type CausalRowOutput,
+} from "../lib/causalEngineV21";
 import {
   filterRowsByBrushRange,
   filterRowsByWindow,
@@ -48,6 +54,16 @@ interface AppDataContextValue {
   aux: AuxParams;
   setAux: (updater: (prev: AuxParams) => AuxParams) => void;
   resetAux: () => void;
+  // --- Causal Engine v2.1.0 controls & outputs ---
+  causalEngineEnabled: boolean;
+  setCausalEngineEnabled: (enabled: boolean) => void;
+  toggleCausalEngine: () => void;
+  causalConfig: CausalEngineConfig;
+  setCausalConfig: (updater: (prev: CausalEngineConfig) => CausalEngineConfig) => void;
+  resetCausalConfig: () => void;
+  causalResult: CausalEngineResult;
+  causalByIdx: Map<number, CausalRowOutput>;
+  // --- Existing UI & live controls ---
   unitSystem: UnitSystem;
   setUnitSystem: (u: UnitSystem) => void;
   themeMode: ThemeMode;
@@ -78,6 +94,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [rows, setRows] = useState<MpfmRow[]>([]);
   const [meta, setMeta] = useState<DatasetMeta | null>(null);
   const [aux, setAuxState] = useState<AuxParams>(defaultAuxParams);
+  const [causalEngineEnabled, setCausalEngineEnabled] = useState<boolean>(false);
+  const [causalConfig, setCausalConfigState] = useState<CausalEngineConfig>(DEFAULT_CAUSAL_ENGINE_CONFIG);
   const [unitSystem, setUnitSystem] = useState<UnitSystem>("oilfield");
   const [themeMode, setThemeMode] = useState<ThemeMode>("light");
   const [timeWindowMinutes, setTimeWindowMinutesState] = useState<TimeWindowMinutes>(null);
@@ -101,11 +119,27 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setThemeMode((prev) => (prev === "light" ? "dark" : "light"));
   }, []);
 
+  const toggleCausalEngine = useCallback(() => {
+    setCausalEngineEnabled((prev) => !prev);
+  }, []);
+
   const setAux = useCallback((updater: (prev: AuxParams) => AuxParams) => {
     setAuxState((prev) => updater(prev));
   }, []);
 
   const resetAux = useCallback(() => setAuxState(defaultAuxParams), []);
+
+  const setCausalConfig = useCallback(
+    (updater: (prev: CausalEngineConfig) => CausalEngineConfig) => {
+      setCausalConfigState((prev) => updater(prev));
+    },
+    []
+  );
+
+  const resetCausalConfig = useCallback(
+    () => setCausalConfigState(DEFAULT_CAUSAL_ENGINE_CONFIG),
+    []
+  );
 
   /** Changing the top-bar quick time window intentionally clears any custom brush lock. */
   const setTimeWindowMinutes = useCallback((w: TimeWindowMinutes) => {
@@ -205,7 +239,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isPollingRef.current = true;
         const result = await loadGoogleSheet(url, activeController.signal);
         if (cancelled) return;
-        // Preserve active timeWindowMinutes and brushRangeMs across live updates.
         setRows(result.rows);
         setMeta(result.meta);
         setError(null);
@@ -228,6 +261,20 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Single-pass derived computation, then slice by time window and locked brush range.
   const derived = useMemo(() => rows.map((r) => computeDerivedRow(r, aux)), [rows, aux]);
+
+  // Asmary Online Causal Engine v2.1.0 (zero-dep <50ms causal pass across full dataset).
+  const causalResult = useMemo(
+    () => runAsmaryCausalEngineV21(rows, aux, causalConfig),
+    [rows, aux, causalConfig]
+  );
+
+  const causalByIdx = useMemo(() => {
+    const map = new Map<number, CausalRowOutput>();
+    for (const r of causalResult.rows) {
+      map.set(r.idx, r);
+    }
+    return map;
+  }, [causalResult.rows]);
 
   const windowedRows = useMemo(
     () => filterRowsByWindow(rows, timeWindowMinutes),
@@ -267,6 +314,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     aux,
     setAux,
     resetAux,
+    causalEngineEnabled,
+    setCausalEngineEnabled,
+    toggleCausalEngine,
+    causalConfig,
+    setCausalConfig,
+    resetCausalConfig,
+    causalResult,
+    causalByIdx,
     unitSystem,
     setUnitSystem,
     themeMode,
