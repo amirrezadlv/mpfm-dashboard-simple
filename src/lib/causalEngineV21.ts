@@ -186,6 +186,9 @@ export interface CausalEngineSummary {
   cumWaterHealedSbbl: number;
   cumWaterCorrSbbl: number;
   cumWaterDeltaSbbl: number;
+  cumGasRawMscf: number;
+  cumGasCorrMscf: number;
+  cumGasDeltaMscf: number;
   datasetFingerprint: string;
   outOfCalibrationWarning: string | null;
 }
@@ -291,7 +294,7 @@ export function evalUniversalBlackOilPvt(
 /**
  * Self-calibrating causal fluid profile inference from dataset telemetry (zero hardcoded fields).
  * Uses implied standard densities (`stdMass / stdVol`) when available, falling back to
- * thermodynamic line-density inversion (3-iter Standing fixed-point), then user Setup `aux` defaults.
+ * line-density + thermal/shrinkage inversion, then user Setup `aux` defaults.
  */
 export function inferFieldAgnosticFluidProfile(
   rows: MpfmRow[],
@@ -741,6 +744,9 @@ export function createIdleCausalResult(config: CausalEngineConfig = DEFAULT_CAUS
       cumWaterHealedSbbl: 0,
       cumWaterCorrSbbl: 0,
       cumWaterDeltaSbbl: 0,
+      cumGasRawMscf: 0,
+      cumGasCorrMscf: 0,
+      cumGasDeltaMscf: 0,
       datasetFingerprint: "idle",
       outOfCalibrationWarning: null,
     },
@@ -773,6 +779,8 @@ export function summarizeCausalSubset(
   let cumWatRaw = 0;
   let cumWatHealed = 0;
   let cumWatCorr = 0;
+  let cumGasRawMscf = 0;
+  let cumGasCorrMscf = 0;
 
   let prevRow: MpfmRow | null = null;
   let prevOut: CausalRowOutput | null = null;
@@ -797,6 +805,8 @@ export function summarizeCausalSubset(
       cumWatRaw += 0.5 * (safeFinite(prevRow.stdWater) + safeFinite(r.stdWater)) * dtDay;
       cumWatHealed += 0.5 * (prevOut.qwHealedSbpd + o.qwHealedSbpd) * dtDay;
       cumWatCorr += 0.5 * (prevOut.qwCorrectedSbpd + o.qwCorrectedSbpd) * dtDay;
+      cumGasRawMscf += 0.5 * (safeFinite(prevRow.stdGas) + safeFinite(r.stdGas)) * dtDay / 1000.0;
+      cumGasCorrMscf += 0.5 * (prevOut.qgCorrectedScfd + o.qgCorrectedScfd) * dtDay / 1000.0;
     }
     prevRow = r;
     prevOut = o;
@@ -821,6 +831,9 @@ export function summarizeCausalSubset(
     cumWaterHealedSbbl: cumWatHealed,
     cumWaterCorrSbbl: cumWatCorr,
     cumWaterDeltaSbbl: cumWatCorr - cumWatHealed,
+    cumGasRawMscf,
+    cumGasCorrMscf,
+    cumGasDeltaMscf: cumGasCorrMscf - cumGasRawMscf,
   };
 }
 
@@ -852,7 +865,18 @@ export function runAsmaryCausalEngineV21(
   const mins = rows.map((r, i) => safeFinite(r.minutesFromStart, i));
   const qoActM3d = rows.map((r) => Math.max(0, safeFinite(r.actOil, 0)) * BBL_TO_M3);
   const qwActM3d = rows.map((r) => Math.max(0, safeFinite(r.actWater, 0)) * BBL_TO_M3);
-  const qgActM3d = rows.map((r) => Math.max(0, safeFinite(r.actGas, 0)) * FT3_TO_M3);
+  const qgActM3d = rows.map((r, i) => {
+    const rawActGasM3d = Math.max(0, safeFinite(r.actGas, 0)) * FT3_TO_M3;
+    if (rawActGasM3d > 0) return rawActGasM3d;
+    // Non-circular GVF geometry fallback when Act. Gas channel is absent/zero but free gas GVF is measured:
+    // Q_g,act = (Q_o,act + Q_w,act) * GVF / (100 - GVF)
+    const gvf = safeFinite(r.actGVF, 0);
+    const liqAct = qoActM3d[i] + qwActM3d[i];
+    if (gvf > 0.5 && gvf < 99.5 && liqAct > 0) {
+      return liqAct * (gvf / (100.0 - gvf));
+    }
+    return 0;
+  });
 
   const mActTot = new Array<number>(n);
   const mStdRawTot = new Array<number>(n);
@@ -1175,6 +1199,8 @@ export function runAsmaryCausalEngineV21(
   let cumWatRaw = 0;
   let cumWatHealed = 0;
   let cumWatCorr = 0;
+  let cumGasRawMscf = 0;
+  let cumGasCorrMscf = 0;
 
   for (let i = 0; i < n; i++) {
     const o = outRows[i];
@@ -1194,6 +1220,8 @@ export function runAsmaryCausalEngineV21(
       cumWatRaw += 0.5 * (safeFinite(rows[i - 1].stdWater) + safeFinite(rows[i].stdWater)) * dtDay;
       cumWatHealed += 0.5 * (colAudit.qwHealedSbpd[i - 1] + colAudit.qwHealedSbpd[i]) * dtDay;
       cumWatCorr += 0.5 * (outRows[i - 1].qwCorrectedSbpd + o.qwCorrectedSbpd) * dtDay;
+      cumGasRawMscf += 0.5 * (safeFinite(rows[i - 1].stdGas) + safeFinite(rows[i].stdGas)) * dtDay / 1000.0;
+      cumGasCorrMscf += 0.5 * (outRows[i - 1].qgCorrectedScfd + o.qgCorrectedScfd) * dtDay / 1000.0;
     }
   }
 
@@ -1223,6 +1251,9 @@ export function runAsmaryCausalEngineV21(
       cumWaterHealedSbbl: cumWatHealed,
       cumWaterCorrSbbl: cumWatCorr,
       cumWaterDeltaSbbl: cumWatCorr - cumWatHealed,
+      cumGasRawMscf,
+      cumGasCorrMscf,
+      cumGasDeltaMscf: cumGasCorrMscf - cumGasRawMscf,
       datasetFingerprint: computeDatasetFingerprint(rows),
       outOfCalibrationWarning,
     },
