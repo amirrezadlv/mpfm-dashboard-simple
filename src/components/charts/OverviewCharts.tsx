@@ -59,6 +59,7 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
       if (c) {
         pt.oilCorr = Number(convertKpiForUnitSystem("oil", c.qoCorrectedSbpd, unitSystem).value.toFixed(2));
         pt.waterCorr = Number(convertKpiForUnitSystem("water", c.qwCorrectedSbpd, unitSystem).value.toFixed(2));
+        pt.gasCorr = Number(convertKpiForUnitSystem("gas", c.qgCorrectedScfd, unitSystem).value.toFixed(2));
       }
       return pt;
     });
@@ -104,7 +105,7 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
         (seriesMode === "bars"
           ? `Std. Oil & Water (${liqUnit}, ${isBucketed ? "time-binned bars" : "bars"}) with Std. Gas (${gasUnit}, line)`
           : `Std. Oil & Water (${liqUnit}, lines) with Std. Gas (${gasUnit}, line)`) +
-        (causalEngineEnabled ? " · Dashed overlay: Engine v2.2 Corrected Oil & Water" : "")
+        (causalEngineEnabled ? " · Dashed overlay: Engine v2.2 Corrected Oil, Water & Gas" : "")
       }
       actions={
         <div className="flex items-center rounded-sm border border-[#cbd2d9] bg-white p-0.5 text-[11px] dark:border-slate-600 dark:bg-[#262f3a]">
@@ -205,6 +206,17 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
                 dataKey="waterCorr"
                 name={`Engine v2.2 Water (${liqUnit})`}
                 stroke={colors.purple}
+                strokeWidth={2}
+                strokeDasharray="5 3"
+                dot={false}
+                isAnimationActive={false}
+              />
+              <Line
+                yAxisId="gas"
+                type="monotone"
+                dataKey="gasCorr"
+                name={`Engine v2.2 Gas (${gasUnit})`}
+                stroke={colors.accent}
                 strokeWidth={2}
                 strokeDasharray="5 3"
                 dot={false}

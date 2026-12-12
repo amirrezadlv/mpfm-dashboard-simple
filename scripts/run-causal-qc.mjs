@@ -162,6 +162,15 @@ assert.equal(ce.runAsmaryCausalEngineV21(corruptRows, defaultAuxParams, ce.DEFAU
 
 const sub = ce.summarizeCausalSubset(rows31.slice(0, 10), new Map(res31.rows.map((r) => [r.idx, r])), res31.summary, 1.5);
 assert(Math.abs(sub.cumWaterHealedSbbl - sub.cumWaterRawSbbl) < 1e-6, "Subset cumWaterHealedSbbl mismatch");
+assert(res31.rows.every((r) => Number.isFinite(r.qgCorrectedScfd) && r.qgCorrectedScfd > 0), "qgCorrectedScfd must be finite and positive");
+assert(res31.summary.cumGasCorrMscf > 0 && Number.isFinite(res31.summary.cumGasDeltaMscf), "cumGas summary invalid");
+assert(sub.cumGasCorrMscf > 0 && sub.cumGasCorrMscf < res31.summary.cumGasCorrMscf, "Subset cumGasCorrMscf mismatch");
+
+// 4. Missing actGas channel fallback via non-circular GVF geometry
+const missingActGasRows = rows31.map((r) => ({ ...r, actGas: 0 }));
+const resMissingActGas = ce.runAsmaryCausalEngineV21(missingActGasRows, defaultAuxParams, ce.DEFAULT_CAUSAL_ENGINE_CONFIG);
+const gasRelDiffPct = Math.abs(resMissingActGas.rows[20].qgCorrectedScfd - res31.rows[20].qgCorrectedScfd) / Math.max(1, res31.rows[20].qgCorrectedScfd) * 100;
+assert(gasRelDiffPct < 5.0, `Missing actGas GVF fallback drifted by ${gasRelDiffPct.toFixed(2)}%`);
 
 const derived31 = rows31.map((r) => computeDerivedRow(r, defaultAuxParams));
 const csv = exportRoxar30ColCsv(derived31, new Map(res31.rows.map((r) => [r.idx, r])), true);
@@ -178,4 +187,4 @@ const arr = Array.from({ length: 1000 }, (_, i) => i);
 assert.equal(downsample(arr, 300).at(-1), 999);
 
 fs.rmSync(outDir, { recursive: true, force: true });
-console.log("ALL ASMARY CAUSAL ENGINE v2.2.0 QC GATES PASSED (6 fields + no-mass + Col19 + subset + 30-col round-trip)");
+console.log("ALL ASMARY CAUSAL ENGINE v2.2.0 QC GATES PASSED (6 fields + no-mass + Col19 + stdGas/GVF + subset + 30-col round-trip)");

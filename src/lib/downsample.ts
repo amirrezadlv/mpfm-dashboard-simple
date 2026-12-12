@@ -23,6 +23,7 @@ export interface TimeSeriesBarPoint {
   gas: number;
   oilCorr?: number;
   waterCorr?: number;
+  gasCorr?: number;
 }
 
 /**
@@ -48,6 +49,8 @@ export function aggregateTimeBuckets(
     let oilCorrCount = 0;
     let waterCorrSum = 0;
     let waterCorrCount = 0;
+    let gasCorrSum = 0;
+    let gasCorrCount = 0;
     for (const p of slice) {
       oilSum += p.oil;
       waterSum += p.water;
@@ -60,6 +63,10 @@ export function aggregateTimeBuckets(
         waterCorrSum += p.waterCorr;
         waterCorrCount++;
       }
+      if (typeof p.gasCorr === "number" && Number.isFinite(p.gasCorr)) {
+        gasCorrSum += p.gasCorr;
+        gasCorrCount++;
+      }
     }
     const entry: TimeSeriesBarPoint = {
       tsMs: mid.tsMs,
@@ -70,6 +77,7 @@ export function aggregateTimeBuckets(
     };
     if (oilCorrCount > 0) entry.oilCorr = Number((oilCorrSum / oilCorrCount).toFixed(2));
     if (waterCorrCount > 0) entry.waterCorr = Number((waterCorrSum / waterCorrCount).toFixed(2));
+    if (gasCorrCount > 0) entry.gasCorr = Number((gasCorrSum / gasCorrCount).toFixed(2));
     out.push(entry);
   }
   return out;

@@ -5,7 +5,7 @@
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
-import React from "react";
+import React, { useMemo } from "react";
 import { TrendingUp, TrendingDown, Minus } from "lucide-react";
 import { useAppData } from "../context/AppDataContext";
 import { computeKpis } from "../lib/kpi";
@@ -30,9 +30,28 @@ const PHASE_ACCENT: Record<string, string> = {
   cumOil: "border-t-[#1b7f4c]",
 };
 
+const ENGINE_KPI_KEYS = new Set(["oil", "gas", "water", "liquid", "watercut", "gor", "cumOil"]);
+
 export const KpiSection: React.FC = () => {
-  const { filteredRows: rows, unitSystem } = useAppData();
-  const kpis = computeKpis(rows, unitSystem);
+  const { filteredRows: rows, unitSystem, causalEngineEnabled, causalByIdx } = useAppData();
+  const kpis = useMemo(() => computeKpis(rows, unitSystem), [rows, unitSystem]);
+  const engineKpiMap = useMemo(() => {
+    if (!causalEngineEnabled || causalByIdx.size === 0 || rows.length === 0) return null;
+    const correctedRows = rows.map((r) => {
+      const c = causalByIdx.get(r.idx);
+      if (!c) return r;
+      return {
+        ...r,
+        stdOil: c.qoCorrectedSbpd,
+        stdGas: c.qgCorrectedScfd,
+        stdWater: c.qwCorrectedSbpd,
+        stdWatercut: c.wcCorrectedPct,
+        gor: c.gorCorrectedScfBbl,
+      };
+    });
+    const list = computeKpis(correctedRows, unitSystem);
+    return new Map(list.map((item) => [item.key, item]));
+  }, [causalEngineEnabled, causalByIdx, rows, unitSystem]);
 
   if (rows.length === 0) {
     return (
@@ -49,6 +68,7 @@ export const KpiSection: React.FC = () => {
         const isDown = k.deltaPct < -0.5;
         const topBorder = PHASE_ACCENT[k.key] ?? "border-t-[#334e68]";
         const isIntegrated = k.basis === "Integrated";
+        const ek = engineKpiMap && ENGINE_KPI_KEYS.has(k.key) ? engineKpiMap.get(k.key) : undefined;
 
         return (
           <div
@@ -76,6 +96,14 @@ export const KpiSection: React.FC = () => {
             <p className="text-[11px] text-[#616e7c] dark:text-slate-400">
               {isIntegrated ? "Selected window total" : "Current 10m state"}
             </p>
+            {ek && (
+              <div className="mt-1 flex items-center justify-between rounded-[2px] border border-[#0f766e]/30 bg-[#0f766e]/10 px-1.5 py-0.5 font-mono text-[10.5px] text-[#0f766e] dark:border-teal-400/30 dark:bg-teal-900/30 dark:text-teal-300">
+                <span className="font-semibold">v2.2</span>
+                <span className="font-bold tabular-nums">
+                  {formatValue(isIntegrated ? ek.total : ek.current)} {ek.unit}
+                </span>
+              </div>
+            )}
 
             <div className="mt-2 flex items-center justify-between border-t border-[#e4e7ec] pt-1.5 dark:border-slate-700">
               <div className="min-w-0">
