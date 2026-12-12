@@ -699,7 +699,16 @@ function computeSymmetricMassTotals(
     Math.max(0, qwHealed) * BBL_TO_M3 * rhoWSc +
     Math.max(0, safeFinite(r.stdGas, 0)) * FT3_TO_M3 * rhoGSc;
   const qTotLine = qoActM3d + qwActM3d + qgActM3d;
-  const mActFallback = qTotLine * Math.max(1, safeFinite(r.mixtureDensity, 700));
+  const rhoMixObs = safeFinite(r.mixtureDensity, 0);
+  let mActFallback = 0;
+  if (rhoMixObs > 10) {
+    mActFallback = qTotLine * rhoMixObs;
+  } else {
+    const rhoOLine = r.oilDensity > 400 && r.oilDensity < 1100 ? r.oilDensity : rhoOSc;
+    const rhoWLine = r.waterDensity > 900 && r.waterDensity < 1300 ? r.waterDensity : rhoWSc;
+    const rhoGLine = r.gasDensity > 0.5 && r.gasDensity < 500 ? r.gasDensity : rhoGSc * Math.max(1, safeFinite(r.pressureBara, 10));
+    mActFallback = qoActM3d * rhoOLine + qwActM3d * rhoWLine + qgActM3d * rhoGLine;
+  }
   return { mActTot: mActFallback, mStdRawTot: mStdFallback };
 }
 
@@ -1051,6 +1060,7 @@ export function runAsmaryCausalEngineV21(
 
   let theta: [number, number, number] = [1.0, 1.0, 1.0];
   let healthyBuf: number[] = [];
+  let healthySteps = 0;
   let sPos = 0.0;
   let sNeg = 0.0;
   let hasLkg = false;
@@ -1143,6 +1153,7 @@ export function runAsmaryCausalEngineV21(
       lkgErr = errT;
       hasLkg = true;
 
+      healthySteps++;
       healthyBuf.push(t);
       const dwellMinutes = healthyBuf.length > 1 ? mins[t] - mins[healthyBuf[0]] : 0;
       if (healthyBuf.length >= 3) {
@@ -1165,9 +1176,10 @@ export function runAsmaryCausalEngineV21(
         healthyBuf.shift();
       }
 
+      // Use monotonic healthySteps cadence (never healthyBuf.length % 3, which freezes when window fills!)
       if (
-        healthyBuf.length >= 2 &&
-        (cusumTrip || healthyBuf.length <= 4 || healthyBuf.length % 3 === 0)
+        (cusumTrip && healthyBuf.length >= 1) ||
+        (healthyBuf.length >= 2 && (healthySteps <= 4 || healthySteps % 3 === 0))
       ) {
         theta = solveCausalWindowMapZeroDep(
           healthyBuf.map((i) => qoActM3d[i]),
