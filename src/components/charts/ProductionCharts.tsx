@@ -38,7 +38,7 @@ const numFormatter = (v: unknown): string => (typeof v === "number" ? String(rou
 const numFormatter3 = (v: unknown): string => (typeof v === "number" ? String(round(v, 3)) : String(v ?? ""));
 
 export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem, themeMode } = useAppData();
+  const { unitSystem, themeMode, causalEngineEnabled, causalByIdx } = useAppData();
   const { colors, tooltipStyle } = getChartTheme(themeMode);
   const isSi = unitSystem === "si";
   const liqFactor = isSi ? BBL_TO_M3 : 1;
@@ -50,17 +50,24 @@ export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ dat
       : 0;
   const chartData = useMemo(
     () =>
-      downsample(data, 300).map((d) => ({
-        t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
-        actual: round(d.row.actOil * liqFactor, 2),
-        standard: round(d.row.stdOil * liqFactor, 2),
-      })),
-    [data, spanMin, liqFactor]
+      downsample(data, 300).map((d) => {
+        const c = causalEngineEnabled ? causalByIdx.get(d.row.idx) : undefined;
+        return {
+          t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
+          actual: round(d.row.actOil * liqFactor, 2),
+          standard: round(d.row.stdOil * liqFactor, 2),
+          standardCorr: c ? round(c.qoCorrectedSbpd * liqFactor, 2) : undefined,
+        };
+      }),
+    [data, spanMin, liqFactor, causalEngineEnabled, causalByIdx]
   );
   return (
     <ChartCard
       title="Actual vs Standard Oil Rate"
-      subtitle="Point-by-point comparison reflecting PVT shrinkage factor (Bo) between in-situ and standard volumes"
+      subtitle={
+        "Point-by-point comparison reflecting PVT shrinkage factor (Bo) between in-situ and standard volumes" +
+        (causalEngineEnabled ? " · Dashed overlay: Engine v2.2 Std. Oil" : "")
+      }
     >
       <ResponsiveContainer width="100%" height={305}>
         <LineChart data={chartData} syncId="mpfm-time" margin={{ top: 26, right: 16, left: 10, bottom: 4 }}>
@@ -97,6 +104,18 @@ export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ dat
             activeDot={{ r: 5, fill: colors.oil, stroke: "#fff", strokeWidth: 1.5 }}
             isAnimationActive={false}
           />
+          {causalEngineEnabled && (
+            <Line
+              type="monotone"
+              dataKey="standardCorr"
+              name={`Engine v2.2 Std. Oil (${liqUnit})`}
+              stroke={colors.teal}
+              strokeWidth={2}
+              strokeDasharray="5 3"
+              dot={false}
+              isAnimationActive={false}
+            />
+          )}
         </LineChart>
       </ResponsiveContainer>
     </ChartCard>

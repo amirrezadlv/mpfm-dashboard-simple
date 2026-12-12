@@ -35,7 +35,7 @@ import { AxisUnitHeader } from "./AxisUnitHeader";
 const numFormatter = (v: unknown): string => (typeof v === "number" ? String(round(v, 4)) : String(v ?? ""));
 
 export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { themeMode, causalEngineEnabled, causalByIdx, filteredCausalSummary } = useAppData();
+  const { themeMode, causalEngineEnabled, causalByIdx, filteredCausalSummary, causalConfig } = useAppData();
   const { colors, tooltipStyle } = getChartTheme(themeMode);
   const spanMin =
     data.length > 1
@@ -118,7 +118,13 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
           <Legend wrapperStyle={{ fontSize: 12, paddingTop: "8px" }} />
           <ReferenceArea y1={-3} y2={3} fill={colors.oil} fillOpacity={0.08} ifOverflow="extendDomain" />
           {causalEngineEnabled && (
-            <ReferenceArea y1={-1.5} y2={1.5} fill={colors.teal} fillOpacity={0.1} ifOverflow="extendDomain" />
+            <ReferenceArea
+              y1={-Math.abs(causalConfig.apiTolerancePct)}
+              y2={Math.abs(causalConfig.apiTolerancePct)}
+              fill={colors.teal}
+              fillOpacity={0.1}
+              ifOverflow="extendDomain"
+            />
           )}
           <ReferenceLine y={5} stroke={colors.danger} strokeDasharray="5 3" label={{ value: "+5% limit", fill: colors.danger, fontSize: 10.5, position: "insideTopRight" }} />
           <ReferenceLine y={-5} stroke={colors.danger} strokeDasharray="5 3" label={{ value: "−5% limit", fill: colors.danger, fontSize: 10.5, position: "insideBottomRight" }} />
@@ -234,7 +240,7 @@ export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
     [data, gorFactor]
   );
   const gorDevPct =
-    aux.labGorScfBbl > 0 ? round(((avgGorDisp - labGorDisp) / labGorDisp) * 100, 1) : null;
+    aux.labGorScfBbl > 0 && labGorDisp > 0 ? round(((avgGorDisp - labGorDisp) / labGorDisp) * 100, 1) : null;
 
   const spanMin =
     data.length > 1

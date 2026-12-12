@@ -13,6 +13,7 @@ import { RotateCcw, Droplets, Gauge, Beaker, RefreshCw, Cpu, ShieldCheck, AlertT
 import { useAppData } from "../context/AppDataContext";
 import { VENTURI_PRESETS } from "../data/defaultsAux";
 import { apiGravityToDensityKgM3, salinityPpmToBrineDensityKgM3 } from "../lib/pvt";
+import { BBL_TO_M3, FT3_TO_M3 } from "../lib/units";
 import type { AuxParams, CausalEngineConfig, CausalFormationMode } from "../types";
 
 interface FieldDef { key: string; label: string; step?: number; }
@@ -97,6 +98,7 @@ export const AuxiliaryPanel: React.FC = () => {
     setCausalConfig,
     resetCausalConfig,
     filteredCausalSummary,
+    unitSystem,
   } = useAppData();
 
   const bind = (key: keyof AuxParams) => ({
@@ -275,6 +277,9 @@ export const AuxiliaryPanel: React.FC = () => {
               </div>
               <div className="font-mono text-[10.5px] text-[#334e68] dark:text-slate-300">
                 Fluid Profile ({sum.fluidProfile.sourceLabel}): <strong>{sum.fluidProfile.apiGravity.toFixed(1)}° API</strong> · γg = <strong>{sum.fluidProfile.gasSg.toFixed(3)}</strong> · ρo_sc = <strong>{sum.fluidProfile.rhoOilScKgM3.toFixed(0)} kg/m³</strong> · ρw_sc = <strong>{sum.fluidProfile.rhoWaterScKgM3.toFixed(0)} kg/m³</strong>
+              </div>
+              <div className="font-mono text-[10.5px] text-[#334e68] dark:text-slate-300">
+                Window Allocation Δ: Oil <strong>{sum.cumOilDeltaSbbl >= 0 ? "+" : ""}{(sum.cumOilDeltaSbbl * (unitSystem === "si" ? BBL_TO_M3 : 1)).toFixed(2)} {unitSystem === "si" ? "Sm³" : "SBBL"}</strong> · Water <strong>{sum.cumWaterDeltaSbbl >= 0 ? "+" : ""}{(sum.cumWaterDeltaSbbl * (unitSystem === "si" ? BBL_TO_M3 : 1)).toFixed(2)} {unitSystem === "si" ? "Sm³" : "SBBL"}</strong> · Gas <strong>{sum.cumGasDeltaMscf >= 0 ? "+" : ""}{(sum.cumGasDeltaMscf * (unitSystem === "si" ? FT3_TO_M3 : 1)).toFixed(2)} {unitSystem === "si" ? "kSm³" : "MSCF"}</strong>
               </div>
               <div className="flex items-center gap-1.5 text-[#0f766e] dark:text-teal-300">
                 <ShieldCheck size={13} />

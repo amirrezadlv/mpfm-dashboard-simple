@@ -148,6 +148,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     []
   );
 
+  /** Changing the top-bar quick time window intentionally clears any custom brush lock. */
   const setTimeWindowMinutes = useCallback((w: TimeWindowMinutes) => {
     setTimeWindowMinutesState(w);
     setBrushRangeMs(null);
@@ -265,8 +266,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [meta?.source, meta?.label, autoRefreshEnabled]);
 
+  // Single-pass derived computation, then slice by time window and locked brush range.
   const derived = useMemo(() => rows.map((r) => computeDerivedRow(r, aux)), [rows, aux]);
 
+  // Lazy-gated Asmary Zero-Bias Causal Engine v2.2.0: 0 ms overhead when toggle is OFF.
   const causalResult = useMemo(
     () =>
       causalEngineEnabled
@@ -298,9 +301,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const windowedDerived = useMemo(() => {
     if (windowedRows.length === rows.length) return derived;
-    const startIdx = rows.length - windowedRows.length;
-    return derived.slice(Math.max(0, startIdx));
-  }, [derived, rows.length, windowedRows.length]);
+    const allowed = new Set(windowedRows.map((r) => r.idx));
+    return derived.filter((d) => allowed.has(d.row.idx));
+  }, [derived, rows.length, windowedRows]);
 
   const filteredRows = useMemo(
     () => filterRowsByBrushRange(windowedRows, brushRangeMs),

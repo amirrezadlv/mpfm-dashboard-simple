@@ -1,7 +1,7 @@
 /**
  * MPFM Extended Log Channel Charts (v4.4.1 + Zero-Bias Causal Engine v2.2.0 overlay):
  * 1. Cumulative Produced Volumes (Std. Accum. Oil / Water / Gas with trapezoidal fallback
- *    + Engine v2.2 corrected cumulative Oil/Water/Gas & allocation delta when enabled)
+ *    + Engine v2.2 corrected cumulative Oil/Water & allocation delta when enabled)
  * 2. Phase Mass Flowrate Breakdown & Std-vs-Act Total Mass Conservation Check (t/d)
  *    using symmetric paired totals from DerivedRow (pvt.ts) for 100% parity with API 20.3 QC.
  *
@@ -192,7 +192,7 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
 };
 
 export const MassBalanceChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { themeMode } = useAppData();
+  const { themeMode, causalEngineEnabled, causalByIdx } = useAppData();
   const { colors, tooltipStyle } = getChartTheme(themeMode);
   const spanMin =
     data.length > 1
@@ -207,25 +207,31 @@ export const MassBalanceChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
         (d.row.stdGasMass !== null && d.row.stdGasMass > 0)
     );
     const ds = downsample(data).map((d) => {
+      const c = causalEngineEnabled ? causalByIdx.get(d.row.idx) : undefined;
       const oilT = (d.row.stdOilMass ?? 0) / 1000;
       const watT = (d.row.stdWaterMass ?? 0) / 1000;
       const stdTotT = d.totalStdMass / 1000;
       const actTotT = d.totalActMass / 1000;
+      const corrTotT = c ? c.stdTotalMassCorrKgd / 1000 : undefined;
       return {
         t: formatTimeLabelForSpan(d.row.timestamp, spanMin),
         oilT: Number(oilT.toFixed(2)),
         watT: Number(watT.toFixed(2)),
         stdTotT: Number(stdTotT.toFixed(2)),
         actTotT: Number(actTotT.toFixed(2)),
+        corrTotT: corrTotT !== undefined ? Number(corrTotT.toFixed(2)) : undefined,
       };
     });
     return { chartData: ds, hasMassChannels: hasMass };
-  }, [data, spanMin]);
+  }, [data, spanMin, causalEngineEnabled, causalByIdx]);
 
   return (
     <ChartCard
       title="Mass Rate Breakdown & Conservation Audit"
-      subtitle="Phase mass rates (t/d) and Standard vs. Actual total mass conservation check"
+      subtitle={
+        "Phase mass rates (t/d) and Standard vs. Actual total mass conservation check" +
+        (causalEngineEnabled ? " · Teal line: Engine v2.2 Reconciled Std. Mass" : "")
+      }
     >
       {!hasMassChannels ? (
         <div className="flex h-[295px] items-center justify-center text-xs text-[#52606d] dark:text-slate-400">
@@ -249,6 +255,17 @@ export const MassBalanceChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
             <Area type="monotone" dataKey="watT" name="Std. Water Mass (t/d)" stroke={colors.water} fill={colors.water} fillOpacity={0.1} strokeWidth={1.6} />
             <Line type="monotone" dataKey="stdTotT" name="Total Std. Mass (t/d)" stroke={colors.navyLine} strokeWidth={1.85} dot={false} />
             <Line type="monotone" dataKey="actTotT" name="Total Act. Mass (t/d)" stroke={colors.gas} strokeWidth={1.6} strokeDasharray="4 3" dot={false} />
+            {causalEngineEnabled && (
+              <Line
+                type="monotone"
+                dataKey="corrTotT"
+                name="Engine v2.2 Std. Mass (t/d)"
+                stroke={colors.teal}
+                strokeWidth={2}
+                dot={false}
+                isAnimationActive={false}
+              />
+            )}
           </ComposedChart>
         </ResponsiveContainer>
       )}
