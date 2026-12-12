@@ -96,6 +96,8 @@ export interface SolveHcMapInputV41 {
   fluid: FluidSpecV41;
   rho_g_mpfm_line?: number | null;
   m_oil_obs_kgd?: number | null;
+  /** True when m_oil_obs_kgd is live line oil mass (includes dissolved gas Rs); false (default) for stock-tank dead oil mass. */
+  m_oil_is_live?: boolean;
   mos_obs?: MosObsV41 | null;
   prior_sigmas?: [number, number, number];
   sigma_mass_pct?: number;
@@ -620,7 +622,9 @@ export function solveHcLaplaceMapV41(inp: SolveHcMapInputV41): SolveHcMapResultV
   let phaseLagMismatchPct: number | null = null;
   let phaseLagTransient = false;
   if (mOilObsKgd !== null && Number.isFinite(mOilObsKgd) && mOilObsKgd > 10.0 && qoActM3d > 1e-4) {
-    const mOilExpected = (qoActM3d / bo0) * rhoOSc;
+    const mOilExpected = inp.m_oil_is_live
+      ? (qoActM3d / bo0) * (rhoOSc + rs0 * SCF_BBL_TO_SM3_SM3 * rhoGSc)
+      : (qoActM3d / bo0) * rhoOSc;
     phaseLagMismatchPct = ((mOilObsKgd - mOilExpected) / Math.max(mOilExpected, 1e-6)) * 100.0;
     if (Math.abs(phaseLagMismatchPct) > 10.0) {
       phaseLagTransient = true;
@@ -1071,7 +1075,10 @@ export function runAsmaryCausalEngineV41(
     sg_g_sc: fluidProfile.gasSg,
     y_h2s: safeFinite(config.yH2s, 0.0),
     y_co2: safeFinite(config.yCo2, 0.0),
-    salinity_ppm: safeFinite(aux.labWaterSalinityPpm, 100000.0),
+    salinity_ppm:
+      config.formationMode === "lab_anchored" || config.useLabAnchorPrior
+        ? safeFinite(aux.labWaterSalinityPpm, 100000.0)
+        : Math.max(0.0, Math.min(300000.0, (fluidProfile.rhoWaterScKgM3 - 999.0) / 0.00072)),
     sg_g_basis: "stock_tank_total",
     corr_model: config.corrModel ?? "standing",
   };
@@ -1265,6 +1272,7 @@ export function runAsmaryCausalEngineV41(
         fluid: fluidSpec,
         rho_g_mpfm_line: rhoGLineObs,
         m_oil_obs_kgd: mActOil,
+        m_oil_is_live: true,
         hold_theta: lastValidTheta,
         transient_flag: !stab.is_steady,
       });
@@ -1282,10 +1290,15 @@ export function runAsmaryCausalEngineV41(
 
       const mOilStdCorr = qoCorr * BBL_TO_M3 * rhoOSc;
       const mWatStdCorr = qwCorr * BBL_TO_M3 * rhoWSc;
-      const mGasStdCorr = qgCorr * FT3_TO_M3 * rhoGSc;
+      const qgDissStdM3d = qoCorr * BBL_TO_M3 * sol.diagnostics.rs_map * SCF_BBL_TO_SM3_SM3;
+      const qgFreeStdM3d = Math.max(0.0, qgActM3d * sol.diagnostics.eg_map);
+      const rhoGFreeScEff = sol.diagnostics.sg_g_free * 1.225;
+      const mGasStdCorr = qgDissStdM3d * rhoGSc + qgFreeStdM3d * rhoGFreeScEff;
       const mTotStdCorr = mOilStdCorr + mWatStdCorr + mGasStdCorr;
 
       // Aligned with pvt.ts sign convention: (mAct - mStd) / mStd * 100
+      // For hydrocarbon mass conservation we report exact -hc_mass_res_pct when water mass is absent/decoupled,
+      // or combined mass closure error so mass balance chart stays 100% physically transparent.
       const guardedMassErrPct = Number.isFinite(sol.diagnostics.hc_mass_res_pct)
         ? -sol.diagnostics.hc_mass_res_pct
         : 0.0;

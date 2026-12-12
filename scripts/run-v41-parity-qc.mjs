@@ -242,6 +242,69 @@ try {
     assert.ok(hdrAudit.includes("Engine_Version") && hdrAudit.includes("Status_Badge") && hdrAudit.includes("Qo_CI90_Pct"));
   });
 
+  gate("G9: HP 110-bar Live-Oil Phase-Lag Zero-False-Positive & Dual-SG Mass Closure", () => {
+    const BBL_TO_M3 = 0.158987294928;
+    const FT3_TO_M3 = 0.028316846592;
+    const pBara = 110.0;
+    const tC = 90.0;
+    const pvtHp = v41.evalBlackOilPvtV41(pBara * 14.5037738, tC * 1.8 + 32.0, {
+      api: 52.0,
+      sg_g_sc: 0.78,
+      sg_g_basis: "stock_tank_total",
+    });
+    const qoTrue = 600.0;
+    const qwTrue = 40.0;
+    const qoActM3d = qoTrue * BBL_TO_M3 * pvtHp.bo0;
+    const qwActM3d = qwTrue * BBL_TO_M3 * pvtHp.bw;
+    const qgActM3d = 350.0;
+    const qTot = qoActM3d + qwActM3d + qgActM3d;
+    const mOilLive = qoTrue * BBL_TO_M3 * (pvtHp.rho_o_sc + pvtHp.rs0 * 0.178107606679 * pvtHp.rho_g_sc);
+    const mGasFree = qgActM3d * pvtHp.eg0 * pvtHp.rho_g_free_sc;
+    const mWat = qwTrue * BBL_TO_M3 * 1015.0;
+    const qgTotScfd = qoTrue * pvtHp.rs0 + (qgActM3d * pvtHp.eg0) / FT3_TO_M3;
+
+    const hpRows = Array.from({ length: 12 }, (_, i) => ({
+      idx: i,
+      timestamp: new Date(Date.UTC(2026, 6, 1, 8, i, 0)),
+      minutesFromStart: i,
+      pressureRaw: pBara, pressureUnit: "bara", pressureBara: pBara,
+      temperatureRaw: tC, temperatureUnit: "C", temperatureC: tC,
+      differentialPressure: 220, permittivity: 3.0, conductivity: 0.02,
+      mixtureDensity: (mOilLive + mGasFree + mWat) / qTot,
+      oilDensity: mOilLive / qoActM3d,
+      gasDensity: pvtHp.rho_g_line,
+      waterDensity: mWat / qwActM3d,
+      actOil: qoActM3d / BBL_TO_M3,
+      actGas: qgActM3d / FT3_TO_M3,
+      actWater: qwActM3d / BBL_TO_M3,
+      actGVF: (qgActM3d / qTot) * 100.0,
+      stdOil: qoTrue * 1.1,
+      stdGas: qgTotScfd,
+      stdWater: qwTrue,
+      stdWatercut: (qwTrue / (qoTrue * 1.1 + qwTrue)) * 100.0,
+      gor: qgTotScfd / (qoTrue * 1.1),
+      actOilMass: mOilLive,
+      actGasMass: mGasFree,
+      actWaterMass: mWat,
+      stdOilMass: qoTrue * 1.1 * BBL_TO_M3 * pvtHp.rho_o_sc,
+      stdGasMass: qgTotScfd * FT3_TO_M3 * pvtHp.rho_g_sc,
+      stdWaterMass: mWat,
+      stdAccumOil: 100 + i, stdAccumGas: 5000 + i, stdAccumWater: 20 + i,
+      actAccumOil: 100 + i, actAccumGas: 5000 + i, actAccumWater: 20 + i,
+    }));
+
+    const hpRes = v41.runAsmaryCausalEngineV41(hpRows, auxMod.defaultAuxParams, {
+      ...v22.DEFAULT_CAUSAL_ENGINE_CONFIG,
+      engineVersion: "v4.1",
+    });
+    assert.strictEqual(hpRes.summary.stateCounts.TRANSIENT_HOLD, 0);
+    assert.strictEqual(hpRes.summary.overallStatusBadge, "GREEN_VALID");
+    const lastRow = hpRes.rows[hpRes.rows.length - 1];
+    assert.ok(Math.abs(lastRow.phaseLagMismatchPct ?? 99) < 0.5);
+    const hcMassErrPct = (Math.abs((lastRow.stdOilMassCorrKgd + lastRow.stdGasMassCorrKgd) - (mOilLive + mGasFree)) / (mOilLive + mGasFree)) * 100.0;
+    assert.ok(hcMassErrPct < 0.1);
+  });
+
   console.log(`\nALL ${passed}/${passed} ASMARY ENGINE v4.1.0 QC GATES PASSED!`);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });

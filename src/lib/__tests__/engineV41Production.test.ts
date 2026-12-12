@@ -13,6 +13,7 @@ import {
 } from "../engineV41Production";
 import { DEFAULT_CAUSAL_ENGINE_CONFIG, summarizeCausalSubset } from "../causalEngineV21";
 import { defaultAuxParams } from "../../data/defaultsAux";
+import { BBL_TO_M3, FT3_TO_M3 } from "../units";
 import type { MpfmRow } from "../../types";
 
 function makeRow(idx: number, overrides: Partial<MpfmRow> = {}): MpfmRow {
@@ -220,5 +221,66 @@ describe("Asmary Engine v4.1.0 (Production-Guarded)", () => {
     const sub = summarizeCausalSubset(rows.slice(2, 8), byIdx, res.summary, 1.5);
     expect(sub.rowCount).toBe(6);
     expect(sub.engineVersion).toBe("v4.1");
+  });
+
+  it("G9: avoids false-positive TRANSIENT_HOLD on HP 110-bar live oil and closes Dual-SG HC mass < 0.1%", () => {
+    const pBara = 110.0;
+    const tC = 90.0;
+    const pvtHp = evalBlackOilPvtV41(pBara * 14.5037738, tC * 1.8 + 32.0, {
+      api: 52.0,
+      sg_g_sc: 0.78,
+      sg_g_basis: "stock_tank_total",
+    });
+    const qoTrue = 600.0;
+    const qwTrue = 40.0;
+    const qoActM3d = qoTrue * BBL_TO_M3 * pvtHp.bo0;
+    const qwActM3d = qwTrue * BBL_TO_M3 * pvtHp.bw;
+    const qgActM3d = 350.0;
+    const qTot = qoActM3d + qwActM3d + qgActM3d;
+    const mOilLive = qoTrue * BBL_TO_M3 * (pvtHp.rho_o_sc + pvtHp.rs0 * 0.178107606679 * pvtHp.rho_g_sc);
+    const mGasFree = qgActM3d * pvtHp.eg0 * pvtHp.rho_g_free_sc;
+    const mWat = qwTrue * BBL_TO_M3 * 1015.0;
+    const qgTotScfd = qoTrue * pvtHp.rs0 + (qgActM3d * pvtHp.eg0) / FT3_TO_M3;
+
+    const hpRows: MpfmRow[] = Array.from({ length: 12 }, (_, i) => ({
+      idx: i,
+      timestamp: new Date(Date.UTC(2026, 6, 1, 8, i, 0)),
+      minutesFromStart: i,
+      pressureRaw: pBara, pressureUnit: "bara", pressureBara: pBara,
+      temperatureRaw: tC, temperatureUnit: "C", temperatureC: tC,
+      differentialPressure: 220, permittivity: 3.0, conductivity: 0.02,
+      mixtureDensity: (mOilLive + mGasFree + mWat) / qTot,
+      oilDensity: mOilLive / qoActM3d,
+      gasDensity: pvtHp.rho_g_line,
+      waterDensity: mWat / qwActM3d,
+      actOil: qoActM3d / BBL_TO_M3,
+      actGas: qgActM3d / FT3_TO_M3,
+      actWater: qwActM3d / BBL_TO_M3,
+      actGVF: (qgActM3d / qTot) * 100.0,
+      stdOil: qoTrue * 1.1,
+      stdGas: qgTotScfd,
+      stdWater: qwTrue,
+      stdWatercut: (qwTrue / (qoTrue * 1.1 + qwTrue)) * 100.0,
+      gor: qgTotScfd / (qoTrue * 1.1),
+      actOilMass: mOilLive,
+      actGasMass: mGasFree,
+      actWaterMass: mWat,
+      stdOilMass: qoTrue * 1.1 * BBL_TO_M3 * pvtHp.rho_o_sc,
+      stdGasMass: qgTotScfd * FT3_TO_M3 * pvtHp.rho_g_sc,
+      stdWaterMass: mWat,
+      stdAccumOil: 100 + i, stdAccumGas: 5000 + i, stdAccumWater: 20 + i,
+      actAccumOil: 100 + i, actAccumGas: 5000 + i, actAccumWater: 20 + i,
+    }));
+
+    const hpRes = runAsmaryCausalEngineV41(hpRows, defaultAuxParams, {
+      ...DEFAULT_CAUSAL_ENGINE_CONFIG,
+      engineVersion: "v4.1",
+    });
+    expect(hpRes.summary.stateCounts.TRANSIENT_HOLD).toBe(0);
+    expect(hpRes.summary.overallStatusBadge).toBe("GREEN_VALID");
+    const lastRow = hpRes.rows[hpRes.rows.length - 1];
+    expect(Math.abs(lastRow.phaseLagMismatchPct ?? 99)).toBeLessThan(0.5);
+    const hcMassErrPct = (Math.abs((lastRow.stdOilMassCorrKgd + lastRow.stdGasMassCorrKgd) - (mOilLive + mGasFree)) / (mOilLive + mGasFree)) * 100.0;
+    expect(hcMassErrPct).toBeLessThan(0.1);
   });
 });
