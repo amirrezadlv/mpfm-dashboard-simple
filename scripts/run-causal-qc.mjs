@@ -186,5 +186,47 @@ assert(auditCsv.includes("Active_Fluid_Basis"));
 const arr = Array.from({ length: 1000 }, (_, i) => i);
 assert.equal(downsample(arr, 300).at(-1), 999);
 
+// 5. Optimizer non-freeze gate on 90-row 1-min log (windowMinutes=15 -> bufLen=16 used to freeze forever!)
+const stepRowsA = buildFieldRows({ ...fields[2], rowsCount: 40, meterBoBiasFactor: 0.90 });
+const stepRowsB = buildFieldRows({ ...fields[2], rowsCount: 50, meterBoBiasFactor: 1.12, trueBo: 1.38 }).map((r, idx) => ({
+  ...r,
+  idx: 40 + idx,
+  minutesFromStart: 40 + idx,
+  timestamp: new Date(Date.UTC(2026, 5, 1, 8, 40 + idx, 0)),
+}));
+const stepRes = ce.runAsmaryCausalEngineV21([...stepRowsA, ...stepRowsB], defaultAuxParams, ce.DEFAULT_CAUSAL_ENGINE_CONFIG);
+const kBoBefore = stepRes.rows[35].kBo;
+const kBoAfter = stepRes.rows[85].kBo;
+assert(Math.abs(kBoAfter - kBoBefore) > 0.02, `Optimizer froze after window filled: kBoBefore=${kBoBefore}, kBoAfter=${kBoAfter}`);
+assert(Math.abs(stepRes.rows[85].guardedMassErrPct) < 2.0, `Optimizer failed to track regime shift: err=${stepRes.rows[85].guardedMassErrPct}`);
+
+// 6. Mass-rate unit normalization gate (t/d, kg/h, lb/d -> kg/d) + pressure mbar & temp K
+const unitTable = {
+  headers: [
+    "Timestamp", "Pressure (mbara)", "Temperature (K)",
+    "Std. Oil Flowrate (SBPD)", "Std. Gas Flowrate (SCFD)", "Std. Water Flowrate (SBPD)",
+    "Act. Oil Mass Rate (t/d)", "Std. Oil Mass Rate (kg/h)", "Act. Water Mass Rate (lb/d)"
+  ],
+  rows: [[
+    "2026-09-25T02:31:00.000Z", 40000, 341.15,
+    1000, 500000, 200,
+    140, 5833.333333, 100000
+  ]],
+};
+const unitParsed = classifyAndBuild(unitTable);
+assert(Math.abs(unitParsed.data[0].pressureBara - 40.0) < 1e-3, "mbara pressure normalization failed");
+assert(Math.abs(unitParsed.data[0].temperatureC - 68.0) < 1e-3, "Kelvin temperature normalization failed");
+assert(Math.abs(unitParsed.data[0].actOilMass - 140000) < 1e-2, "t/d mass normalization failed");
+assert(Math.abs(unitParsed.data[0].stdOilMass - 140000) < 1.0, "kg/h mass normalization failed");
+assert(Math.abs(unitParsed.data[0].actWaterMass - 45359.237) < 1.0, "lb/d mass normalization failed");
+// ISO-8601 Z timezone preservation (must NOT strip Z and shift by local offset)
+assert.equal(unitParsed.data[0].timestamp.toISOString(), "2026-09-25T02:31:00.000Z", "ISO-8601 Z timestamp shifted on parse");
+
+// 7. No-mass + zero mixtureDensity fallback gate (must use phase densities, NOT 1 kg/m3 / SHUT_IN_HOLD)
+const zeroMixRows = noMassRows.map((r) => ({ ...r, mixtureDensity: 0 }));
+const resZeroMix = ce.runAsmaryCausalEngineV21(zeroMixRows, { ...defaultAuxParams, rhoGasStd: 0.82 * 1.225 }, ce.DEFAULT_CAUSAL_ENGINE_CONFIG);
+assert(resZeroMix.summary.healthyCount > 50, `Zero mixtureDensity collapsed into SHUT_IN_HOLD: healthy=${resZeroMix.summary.healthyCount}`);
+assert(resZeroMix.summary.guardedHealthyPassPct >= 95, `Zero mixtureDensity fallback pass=${resZeroMix.summary.guardedHealthyPassPct}`);
+
 fs.rmSync(outDir, { recursive: true, force: true });
-console.log("ALL ASMARY CAUSAL ENGINE v2.2.0 QC GATES PASSED (6 fields + no-mass + Col19 + stdGas/GVF + subset + 30-col round-trip)");
+console.log("ALL ASMARY CAUSAL ENGINE v2.2.0 QC GATES PASSED (6 fields + no-mass + zero-rhoMix + optimizer non-freeze + mass/mbar/K units + ISO-Z round-trip + Col19 + stdGas/GVF + subset + 30-col)");

@@ -29,6 +29,11 @@ export function normalizePressureToBara(value: number, header: string): { bara: 
   if (h.includes("mpa")) {
     return { bara: value * 10, unitLabel: "MPa" };
   }
+  if (h.includes("mbar")) {
+    const gauge = h.includes("mbarg") || !h.includes("mbara");
+    const bara = gauge ? value / 1000 + ATM_BAR : value / 1000;
+    return { bara, unitLabel: gauge ? "mbarg" : "mbara" };
+  }
   if (h.includes("bar")) {
     const gauge = h.includes("barg") || !h.includes("bara");
     const bara = gauge ? value + ATM_BAR : value;
@@ -46,7 +51,7 @@ export function normalizeTemperatureToC(value: number, header: string): { celsiu
   if (h.includes("deg c") || h.includes("°c") || h.includes("(c)") || /\bc\b/.test(h)) {
     return { celsius: value, unitLabel: "°C" };
   }
-  if (h.includes("k") && h.includes("deg")) {
+  if ((h.includes("k") && h.includes("deg")) || h.includes("kelvin") || h.includes("(k)")) {
     return { celsius: value - 273.15, unitLabel: "K" };
   }
   return { celsius: ((value - 32) * 5) / 9, unitLabel: "°F (assumed)" };
@@ -56,7 +61,7 @@ export function normalizeTemperatureToC(value: number, header: string): { celsiu
 export function normalizeLiquidRateToBpd(value: number, header: string): number {
   if (!Number.isFinite(value)) return value;
   const h = header.toLowerCase();
-  if (h.includes("m3/h") || h.includes("m^3/h") || h.includes("sm3/h")) {
+  if (h.includes("m3/h") || h.includes("m^3/h") || h.includes("sm3/h") || h.includes("m³/h")) {
     return value * 24 * M3_TO_BBL;
   }
   if (h.includes("m3/d") || h.includes("m^3/d") || h.includes("sm3/d") || h.includes("m³/d")) {
@@ -84,11 +89,42 @@ export function normalizeGasRateToScfd(value: number, header: string): number {
   if (h.includes("ksm3/d") || h.includes("km3/d")) {
     return value * 1_000 * M3_TO_FT3;
   }
-  if (h.includes("m3/h") || h.includes("m^3/h") || h.includes("sm3/h")) {
+  if (h.includes("m3/h") || h.includes("m^3/h") || h.includes("sm3/h") || h.includes("m³/h")) {
     return value * 24 * M3_TO_FT3;
   }
   if (h.includes("m3/d") || h.includes("m^3/d") || h.includes("sm3/d") || h.includes("m³/d")) {
     return value * M3_TO_FT3;
+  }
+  return value;
+}
+
+/** Normalizes mass flow rate to kg/d based on header unit hints (t/d, kg/h, kg/s, lb/d, etc.). */
+export function normalizeMassRateToKgd(value: number, header: string): number {
+  if (!Number.isFinite(value)) return value;
+  const h = header.toLowerCase();
+  if (h.includes("t/h") || h.includes("ton/h") || h.includes("tonne/h") || h.includes("mt/h")) {
+    return value * 24_000;
+  }
+  if (h.includes("t/d") || h.includes("ton/d") || h.includes("tonne/d") || h.includes("mt/d") || h.includes("tpd")) {
+    return value * 1_000;
+  }
+  if (h.includes("kg/s")) {
+    return value * 86_400;
+  }
+  if (h.includes("kg/min") || h.includes("kg/m)")) {
+    return value * 1_440;
+  }
+  if (h.includes("kg/h") || h.includes("kgh")) {
+    return value * 24;
+  }
+  if (h.includes("lb/s")) {
+    return value * 0.45359237 * 86_400;
+  }
+  if (h.includes("lb/h") || h.includes("lbm/h")) {
+    return value * 0.45359237 * 24;
+  }
+  if (h.includes("lb/d") || h.includes("lbm/d")) {
+    return value * 0.45359237;
   }
   return value;
 }

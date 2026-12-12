@@ -12,6 +12,7 @@ import type { MpfmRow } from "../types";
 import {
   normalizeGasRateToScfd,
   normalizeLiquidRateToBpd,
+  normalizeMassRateToKgd,
   normalizePressureToBara,
   normalizeTemperatureToC,
 } from "./units";
@@ -175,9 +176,10 @@ function parseTimestamp(v: unknown, fallbackIdx: number, baseTime: Date): Date {
       return new Date(+dateOnly[1], +dateOnly[2] - 1, +dateOnly[3]);
     }
 
-    // "2026-09-25 02:31:00" or "2026-09-25T02:31" -> local wall clock
+    // "2026-09-25 02:31:00" or "2026-09-25T02:31" (no timezone suffix) -> local wall clock
+    // Explicit timezone strings (e.g. "...Z" or "+03:30") fall through to native Date(s) below.
     const dt = s.match(
-      /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/
+      /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/
     );
     if (dt) {
       return new Date(
@@ -231,6 +233,12 @@ export function classifyAndBuild(table: RawTable): ClassifiedResult {
   const actWaterHeader = headerOf("actWater");
   const stdGasHeader = headerOf("stdGas");
   const actGasHeader = headerOf("actGas");
+  const stdOilMassHeader = headerOf("stdOilMass");
+  const stdGasMassHeader = headerOf("stdGasMass");
+  const stdWaterMassHeader = headerOf("stdWaterMass");
+  const actOilMassHeader = headerOf("actOilMass");
+  const actGasMassHeader = headerOf("actGasMass");
+  const actWaterMassHeader = headerOf("actWaterMass");
 
   let reconciledWaterRows = 0;
 
@@ -344,12 +352,12 @@ export function classifyAndBuild(table: RawTable): ClassifiedResult {
       permittivity: getOrNull("permittivity"),
       conductivity: getOrNull("conductivity"),
       differentialPressure: getOrNull("differentialPressure"),
-      stdOilMass: getOrNull("stdOilMass"),
-      stdGasMass: getOrNull("stdGasMass"),
-      stdWaterMass: getOrNull("stdWaterMass"),
-      actOilMass: getOrNull("actOilMass"),
-      actGasMass: getOrNull("actGasMass"),
-      actWaterMass: getOrNull("actWaterMass"),
+      stdOilMass: (() => { const v = getOrNull("stdOilMass"); return v !== null ? normalizeMassRateToKgd(v, stdOilMassHeader) : null; })(),
+      stdGasMass: (() => { const v = getOrNull("stdGasMass"); return v !== null ? normalizeMassRateToKgd(v, stdGasMassHeader) : null; })(),
+      stdWaterMass: (() => { const v = getOrNull("stdWaterMass"); return v !== null ? normalizeMassRateToKgd(v, stdWaterMassHeader) : null; })(),
+      actOilMass: (() => { const v = getOrNull("actOilMass"); return v !== null ? normalizeMassRateToKgd(v, actOilMassHeader) : null; })(),
+      actGasMass: (() => { const v = getOrNull("actGasMass"); return v !== null ? normalizeMassRateToKgd(v, actGasMassHeader) : null; })(),
+      actWaterMass: (() => { const v = getOrNull("actWaterMass"); return v !== null ? normalizeMassRateToKgd(v, actWaterMassHeader) : null; })(),
       stdAccumOil: getOrNull("stdAccumOil"),
       stdAccumGas: getOrNull("stdAccumGas"),
       stdAccumWater: getOrNull("stdAccumWater"),
