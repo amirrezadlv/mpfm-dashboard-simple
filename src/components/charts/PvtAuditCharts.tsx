@@ -1,5 +1,5 @@
 /**
- * PVT audit charts (v5.0 + Zero-Bias Asmary Causal Engine v2.2.0 non-destructive overlay):
+ * PVT audit charts (v5.0 + Zero-Bias Asmary Causal Engine v2.2.0 / Engine v4.1.0 non-destructive overlay):
  * 1. API MPMS Ch. 20.3 Act-vs-Std Mass-Balance Closure (physical conservation law)
  * 2. External Lab vs Meter Benchmark (API->rho_o, Salinity->rho_w, BS&W, Lab GOR, Lab Bo + sample age)
  * 3. Measured GOR vs External Lab GOR (point-by-point time-series, zero guessed Rs/Bg lines)
@@ -59,6 +59,7 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
   );
 
   const cs = filteredCausalSummary;
+  const engineTag = (causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1";
 
   return (
     <ChartCard
@@ -66,7 +67,7 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
       subtitle={
         `[API 20.3 PVT CHECK] (Actual Mass − Standard Mass) / Standard Mass (%) · raw mean = ${meanErr >= 0 ? "+" : ""}${meanErr}%` +
         (causalEngineEnabled
-          ? ` · Engine v2.2 Healthy Pass: ${cs.guardedHealthyPassPct.toFixed(1)}% (MAE ${cs.guardedHealthyMaePct.toFixed(2)}%)`
+          ? ` · ${engineTag} Healthy Pass: ${cs.guardedHealthyPassPct.toFixed(1)}% (MAE ${cs.guardedHealthyMaePct.toFixed(2)}%)`
           : " (±5% tolerance)")
       }
     >
@@ -144,7 +145,7 @@ export const MassBalanceClosureChart: React.FC<{ data: DerivedRow[] }> = ({ data
             <Line
               type="monotone"
               dataKey="errCorrPct"
-              name="Engine v2.2 Guarded Error (%)"
+              name={`${engineTag} Guarded Error (%)`}
               stroke={colors.oil}
               strokeWidth={2}
               dot={false}
@@ -229,7 +230,8 @@ export const ExternalLabBenchmarkChart: React.FC<{ data: DerivedRow[] }> = ({ da
 };
 
 export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux, unitSystem, themeMode, causalEngineEnabled, causalByIdx } = useAppData();
+  const { aux, unitSystem, themeMode, causalEngineEnabled, causalByIdx, causalConfig } = useAppData();
+  const engineTag = (causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1";
   const { colors, tooltipStyle } = getChartTheme(themeMode);
   const isSi = unitSystem === "si";
   const gorFactor = isSi ? SCF_BBL_TO_SM3_SM3 : 1;
@@ -306,7 +308,7 @@ export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
             <Line
               type="monotone"
               dataKey="gorCorr"
-              name={`Engine v2.2 GOR (${gorUnit})`}
+              name={`${engineTag} GOR (${gorUnit})`}
               stroke={colors.teal}
               strokeWidth={1.8}
               strokeDasharray="4 3"
@@ -321,7 +323,8 @@ export const MeasuredGorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
 };
 
 export const BoAndDensityAnchorChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux, themeMode, causalEngineEnabled, causalByIdx } = useAppData();
+  const { aux, themeMode, causalEngineEnabled, causalByIdx, causalConfig } = useAppData();
+  const engineTag = (causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1";
   const { colors, tooltipStyle } = getChartTheme(themeMode);
   const drift = useMemo(() => summarizeBoAndDensityDrift(data, aux), [data, aux]);
   const spanMin =
@@ -419,7 +422,7 @@ export const BoAndDensityAnchorChart: React.FC<{ data: DerivedRow[] }> = ({ data
               yAxisId="bo"
               type="monotone"
               dataKey="boCorr"
-              name="Engine v2.2 Bo (eff)"
+              name={`${engineTag} Bo (eff)`}
               stroke={colors.purple}
               strokeWidth={1.8}
               strokeDasharray="4 3"

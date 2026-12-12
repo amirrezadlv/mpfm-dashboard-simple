@@ -17,7 +17,7 @@
  *
  * Created by Amirreza Dalvand | a.rezadalvand@gmail.com | +989375166637
  */
-import type { AuxParams, CausalEngineConfig, CausalFaultState, MpfmRow } from "../types";
+import type { AuxParams, CausalEngineConfig, CausalEngineVersion, CausalFaultState, EngineV41StatusBadge, MpfmRow } from "../types";
 import { apiGravityToDensityKgM3, salinityPpmToBrineDensityKgM3 } from "./pvt";
 import { BBL_TO_M3, FT3_TO_M3 } from "./units";
 
@@ -124,6 +124,10 @@ export const DEFAULT_CAUSAL_ENGINE_CONFIG: CausalEngineConfig = {
   huberFScalePct: 1.5,
   lkgMaxErrPct: 10.0,
   apiTolerancePct: 1.5,
+  engineVersion: "v4.1",
+  corrModel: "standing",
+  yH2s: 0.0,
+  yCo2: 0.0,
 };
 
 export interface CausalRowOutput {
@@ -151,6 +155,24 @@ export interface CausalRowOutput {
   kBw: number;
   lkgClamped: boolean;
   col19Healed: boolean;
+  // Optional Engine v4.1.0 Production-Guarded diagnostics & 90% credible intervals
+  engineVersion?: CausalEngineVersion;
+  statusBadge?: EngineV41StatusBadge;
+  regimeStatus?: string;
+  kRs?: number;
+  kEg?: number;
+  kBoRes?: number;
+  qoP05Sbpd?: number;
+  qoP95Sbpd?: number;
+  qoCi90Pct?: number;
+  qgP05Scfd?: number;
+  qgP95Scfd?: number;
+  qgCi90Pct?: number;
+  qwCi90Pct?: number;
+  gasDensityMismatchPct?: number | null;
+  gasDensityGuardFlag?: boolean;
+  phaseLagMismatchPct?: number | null;
+  warnings?: string[];
 }
 
 export interface InferredFluidProfile {
@@ -191,6 +213,15 @@ export interface CausalEngineSummary {
   cumGasDeltaMscf: number;
   datasetFingerprint: string;
   outOfCalibrationWarning: string | null;
+  // Optional Engine v4.1.0 Production-Guarded summary telemetry
+  engineVersion?: CausalEngineVersion;
+  wetGasCount?: number;
+  transientHoldCount?: number;
+  gasDensityGuardCount?: number;
+  boundHitCount?: number;
+  avgGasCi90Pct?: number;
+  avgOilCi90Pct?: number;
+  overallStatusBadge?: EngineV41StatusBadge;
 }
 
 export interface CausalEngineResult {
@@ -790,6 +821,13 @@ export function summarizeCausalSubset(
   let cumWatCorr = 0;
   let cumGasRawMscf = 0;
   let cumGasCorrMscf = 0;
+  let wetGasCount = 0;
+  let transientHoldCount = 0;
+  let gasDensityGuardCount = 0;
+  let boundHitCount = 0;
+  let gasCiSum = 0;
+  let oilCiSum = 0;
+  let ciCount = 0;
 
   let prevRow: MpfmRow | null = null;
   let prevOut: CausalRowOutput | null = null;
@@ -798,6 +836,15 @@ export function summarizeCausalSubset(
     if (!o) continue;
     counts[o.state]++;
     if (o.lkgClamped) lkgCount++;
+    if (o.gasDensityGuardFlag) gasDensityGuardCount++;
+    if (o.state === "WET_GAS_HOLD") wetGasCount++;
+    if (o.state === "TRANSIENT_HOLD") transientHoldCount++;
+    if (o.warnings && o.warnings.includes("SOLVER_BOUND_HIT")) boundHitCount++;
+    if (typeof o.qgCi90Pct === "number" && typeof o.qoCi90Pct === "number" && Number.isFinite(o.qgCi90Pct) && Number.isFinite(o.qoCi90Pct)) {
+      gasCiSum += o.qgCi90Pct;
+      oilCiSum += o.qoCi90Pct;
+      ciCount++;
+    }
     if (o.state === "ACTIVE_PVT_CAL") {
       healthyCount++;
       const ar = Math.abs(o.rawMassErrPct);
@@ -843,6 +890,23 @@ export function summarizeCausalSubset(
     cumGasRawMscf,
     cumGasCorrMscf,
     cumGasDeltaMscf: cumGasCorrMscf - cumGasRawMscf,
+    ...(baseSummary.engineVersion === "v4.1"
+      ? {
+          wetGasCount,
+          transientHoldCount,
+          gasDensityGuardCount,
+          boundHitCount,
+          avgGasCi90Pct: ciCount > 0 ? gasCiSum / ciCount : 0,
+          avgOilCi90Pct: ciCount > 0 ? oilCiSum / ciCount : 0,
+          overallStatusBadge: (gasDensityGuardCount > 0
+            ? "RED_GAS_DENSITY_GUARD"
+            : transientHoldCount > n * 0.25
+              ? "AMBER_TRANSIENT_HOLD"
+              : wetGasCount > 0
+                ? "AMBER_WET_GAS"
+                : "GREEN_VALID") as EngineV41StatusBadge,
+        }
+      : {}),
   };
 }
 
