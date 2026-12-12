@@ -275,6 +275,14 @@ export function exportCausalAuditCsv(
     "Act_GVF_Pct",
     "Pressure_bara",
     "Temperature_C",
+    "Engine_Version",
+    "Status_Badge",
+    "k_Rs",
+    "k_Eg",
+    "k_Bo_Res",
+    "Qo_CI90_Pct",
+    "Qg_CI90_Pct",
+    "Gas_Density_Mismatch_Pct",
   ];
   const lines = [headers.join(",")];
   for (const d of derived) {
@@ -304,6 +312,14 @@ export function exportCausalAuditCsv(
       r.actGVF,
       r.pressureBara,
       r.temperatureC,
+      c?.engineVersion ?? "v2.2",
+      c?.statusBadge ?? "N/A",
+      c?.kRs ?? "",
+      c?.kEg ?? "",
+      c?.kBoRes ?? "",
+      c?.qoCi90Pct ?? "",
+      c?.qgCi90Pct ?? "",
+      c?.gasDensityMismatchPct ?? "",
     ];
     lines.push(vals.map(escapeCsvCell).join(","));
   }
@@ -321,7 +337,7 @@ export function triggerRoxar30ColDownload(
   filename?: string
 ): void {
   const defaultName = useEngineCorrected
-    ? "mpfm_roxar_30col_engine_v2_2_corrected.csv"
+    ? "mpfm_roxar_30col_engine_corrected.csv"
     : "mpfm_roxar_30col_raw_original.csv";
   downloadCsvString(exportRoxar30ColCsv(derived, causalByIdx, useEngineCorrected), filename ?? defaultName);
 }
@@ -329,7 +345,7 @@ export function triggerRoxar30ColDownload(
 export function triggerCausalAuditDownload(
   derived: DerivedRow[],
   causalByIdx: Map<number, CausalRowOutput>,
-  filename = "mpfm_causal_engine_v2_2_audit_comparison.csv"
+  filename = "mpfm_causal_engine_v4_1_audit_comparison.csv"
 ): void {
   downloadCsvString(exportCausalAuditCsv(derived, causalByIdx), filename);
 }

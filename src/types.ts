@@ -138,7 +138,18 @@ export type CausalFaultState =
   | "TRANSIENT_HOLD"
   | "SENSOR_FAULT_HOLD";
 
-/** User-configurable inputs for Asmary Online Causal Engine v2.2.0 (edited in Setup tab). */
+export type CausalEngineVersion = "v4.1" | "v2.2";
+
+export type PvtCorrModel = "standing" | "vasquez_beggs";
+
+export type EngineV41StatusBadge =
+  | "GREEN_VALID"
+  | "AMBER_WET_GAS"
+  | "AMBER_TRANSIENT_HOLD"
+  | "RED_GAS_DENSITY_GUARD"
+  | "RED_SLIP_DETECTED";
+
+/** User-configurable inputs for Asmary Online Causal Engine (v4.1.0 Production-Guarded & v2.2.0 Legacy). */
 export interface CausalEngineConfig {
   formationMode: CausalFormationMode;
   useLabAnchorPrior: boolean;
@@ -148,4 +159,12 @@ export interface CausalEngineConfig {
   huberFScalePct: number;
   lkgMaxErrPct: number;
   apiTolerancePct: number;
+  /** Engine version selector: "v4.1" (Default Production-Guarded) or "v2.2" (Legacy). */
+  engineVersion?: CausalEngineVersion;
+  /** Black-oil correlation model for Engine v4.1.0 ("standing" | "vasquez_beggs"). */
+  corrModel?: PvtCorrModel;
+  /** Optional sour gas H2S mole fraction for Wichert-Aziz Z-factor (default 0.0). */
+  yH2s?: number;
+  /** Optional sour gas CO2 mole fraction for Wichert-Aziz Z-factor (default 0.0). */
+  yCo2?: number;
 }

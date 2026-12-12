@@ -33,7 +33,7 @@ const PHASE_ACCENT: Record<string, string> = {
 const ENGINE_KPI_KEYS = new Set(["oil", "gas", "water", "liquid", "watercut", "gor", "cumOil"]);
 
 export const KpiSection: React.FC = () => {
-  const { filteredRows: rows, unitSystem, causalEngineEnabled, causalByIdx } = useAppData();
+  const { filteredRows: rows, unitSystem, causalEngineEnabled, causalByIdx, causalConfig, filteredCausalSummary } = useAppData();
   const kpis = useMemo(() => computeKpis(rows, unitSystem), [rows, unitSystem]);
   const engineKpiMap = useMemo(() => {
     if (!causalEngineEnabled || causalByIdx.size === 0 || rows.length === 0) return null;
@@ -98,7 +98,14 @@ export const KpiSection: React.FC = () => {
             </p>
             {ek && (
               <div className="mt-1 flex items-center justify-between rounded-[2px] border border-[#0f766e]/30 bg-[#0f766e]/10 px-1.5 py-0.5 font-mono text-[10.5px] text-[#0f766e] dark:border-teal-400/30 dark:bg-teal-900/30 dark:text-teal-300">
-                <span className="font-semibold">v2.2</span>
+                <span className="font-semibold">
+                  {causalConfig.engineVersion ?? "v4.1"}
+                  {(causalConfig.engineVersion ?? "v4.1") === "v4.1" && k.key === "oil" && filteredCausalSummary.avgOilCi90Pct
+                    ? ` (±${filteredCausalSummary.avgOilCi90Pct.toFixed(1)}%)`
+                    : (causalConfig.engineVersion ?? "v4.1") === "v4.1" && k.key === "gas" && filteredCausalSummary.avgGasCi90Pct
+                      ? ` (±${filteredCausalSummary.avgGasCi90Pct.toFixed(1)}%)`
+                      : ""}
+                </span>
                 <span className="font-bold tabular-nums">
                   {formatValue(isIntegrated ? ek.total : ek.current)} {ek.unit}
                 </span>

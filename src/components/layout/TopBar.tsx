@@ -65,6 +65,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
     filteredDerived,
     causalEngineEnabled,
     toggleCausalEngine,
+    causalConfig,
     filteredCausalSummary,
     computeCausalNow,
     unitSystem,
@@ -155,15 +156,30 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
             }`}
             title={
               causalEngineEnabled
-                ? `Engine v2.2 ON (${sum.dominantFluidBasis} · ${sum.fluidProfile.apiGravity.toFixed(1)}° API · Healthy Pass ${sum.guardedHealthyPassPct.toFixed(1)}%${sum.waterColumnHealed ? " · Col19 Healed" : ""}). Click to hide corrected overlays.`
-                : "Enable Zero-Bias Asmary Causal Engine v2.2 overlays alongside original meter data"
+                ? `Engine ${(causalConfig.engineVersion ?? "v4.1")} ON (${sum.dominantFluidBasis} · ${sum.fluidProfile.apiGravity.toFixed(1)}° API · Healthy Pass ${sum.guardedHealthyPassPct.toFixed(1)}%${sum.waterColumnHealed ? " · Col19 Healed" : ""}). Click to hide corrected overlays.`
+                : `Enable Asmary Causal Engine ${(causalConfig.engineVersion ?? "v4.1")} overlays alongside original meter data`
             }
           >
             <Cpu size={12} />
-            <span>Engine v2.2: {causalEngineEnabled ? "ON" : "OFF"}</span>
+            <span>Engine {(causalConfig.engineVersion ?? "v4.1")}: {causalEngineEnabled ? "ON" : "OFF"}</span>
             {causalEngineEnabled && sum.rowCount > 0 && (
               <span className="hidden rounded bg-white/20 px-1.5 py-0.2 font-mono text-[10px] md:inline">
                 {sum.dominantFluidBasis} ({sum.fluidProfile.apiGravity.toFixed(1)}° API) · {sum.guardedHealthyPassPct.toFixed(1)}%
+              </span>
+            )}
+            {causalEngineEnabled && sum.overallStatusBadge && sum.overallStatusBadge !== "GREEN_VALID" && (
+              <span
+                className={`hidden rounded px-1.5 py-0.2 font-mono text-[9.5px] font-bold sm:inline ${
+                  sum.overallStatusBadge === "RED_GAS_DENSITY_GUARD" || sum.overallStatusBadge === "RED_SLIP_DETECTED"
+                    ? "bg-rose-500 text-white"
+                    : "bg-amber-400 text-slate-900"
+                }`}
+              >
+                {sum.overallStatusBadge === "RED_GAS_DENSITY_GUARD"
+                  ? "GAS GUARD"
+                  : sum.overallStatusBadge === "AMBER_TRANSIENT_HOLD"
+                    ? "TRANSIENT"
+                    : "WET GAS"}
               </span>
             )}
             {causalEngineEnabled && sum.waterColumnHealed && (

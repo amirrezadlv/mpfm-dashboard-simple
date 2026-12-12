@@ -21,6 +21,7 @@ import {
   type CausalEngineSummary,
   type CausalRowOutput,
 } from "../lib/causalEngineV21";
+import { runAsmaryCausalEngineV41 } from "../lib/engineV41Production";
 import {
   filterRowsByBrushRange,
   filterRowsByWindow,
@@ -273,7 +274,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const causalResult = useMemo(
     () =>
       causalEngineEnabled
-        ? runAsmaryCausalEngineV21(rows, aux, causalConfig)
+        ? ((causalConfig.engineVersion ?? "v4.1") === "v2.2" ? runAsmaryCausalEngineV21(rows, aux, causalConfig) : runAsmaryCausalEngineV41(rows, aux, causalConfig))
         : createIdleCausalResult(causalConfig),
     [causalEngineEnabled, rows, aux, causalConfig]
   );
@@ -288,7 +289,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const computeCausalNow = useCallback((): Map<number, CausalRowOutput> => {
     if (causalEngineEnabled && causalByIdx.size > 0) return causalByIdx;
-    const res = runAsmaryCausalEngineV21(rows, aux, causalConfig);
+    const res = ((causalConfig.engineVersion ?? "v4.1") === "v2.2" ? runAsmaryCausalEngineV21(rows, aux, causalConfig) : runAsmaryCausalEngineV41(rows, aux, causalConfig));
     const map = new Map<number, CausalRowOutput>();
     for (const r of res.rows) map.set(r.idx, r);
     return map;

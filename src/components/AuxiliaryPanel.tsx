@@ -178,8 +178,8 @@ export const AuxiliaryPanel: React.FC = () => {
 
       <Section
         icon={<Cpu size={14} />}
-        title="Asmary Zero-Bias Causal Engine v2.2.0 Controls"
-        description="Field-agnostic Universal Physics (Standing + Sutton/Papay + McCain), sliding-window Huber-MAP solver, Col 19 self-healing & LKG guard"
+        title={`Asmary Production-Guarded Causal Engine ${(causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "v2.2.0 (Legacy)" : "v4.1.0"} Controls`}
+        description="v4.1.0 Dual-SG Free-Gas Condensation + Laplace MAP 90% CI + Wet-Gas/Transient/Gas-Density Guards (with live v2.2.0 Legacy A/B toggle)"
         extra={
           <div className="flex items-center gap-2">
             <button
@@ -198,12 +198,60 @@ export const AuxiliaryPanel: React.FC = () => {
               onClick={resetCausalConfig}
               className="flex items-center gap-1 rounded-sm border border-[#cbd2d9] bg-white px-2 py-1 text-[10.5px] font-medium text-[#334e68] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-200"
             >
-              <RotateCcw size={11} /> v2.2 Defaults
+              <RotateCcw size={11} /> v4.1 Defaults
             </button>
           </div>
         }
       >
         <div className="space-y-3">
+          {/* Engine Version & PVT Correlation Selector */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-[#52606d] dark:text-slate-400">Engine:</span>
+              {([
+                { value: "v4.1", label: "v4.1.0 Production-Guarded (Default)" },
+                { value: "v2.2", label: "v2.2.0 Legacy" },
+              ] as const).map((ver) => (
+                <button
+                  key={ver.value}
+                  type="button"
+                  aria-pressed={(causalConfig.engineVersion ?? "v4.1") === ver.value}
+                  onClick={() => setCausalConfig((prev) => ({ ...prev, engineVersion: ver.value }))}
+                  className={`rounded-sm border px-2.5 py-1 text-[11px] font-semibold transition ${
+                    (causalConfig.engineVersion ?? "v4.1") === ver.value
+                      ? "border-[#0f766e] bg-[#0f766e] text-white"
+                      : "border-[#cbd2d9] bg-white text-[#52606d] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-300"
+                  }`}
+                >
+                  {ver.label}
+                </button>
+              ))}
+            </div>
+            {(causalConfig.engineVersion ?? "v4.1") === "v4.1" && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-[#52606d] dark:text-slate-400">PVT Corr:</span>
+                {([
+                  { value: "standing", label: "Standing" },
+                  { value: "vasquez_beggs", label: "Vasquez-Beggs" },
+                ] as const).map((cm) => (
+                  <button
+                    key={cm.value}
+                    type="button"
+                    aria-pressed={(causalConfig.corrModel ?? "standing") === cm.value}
+                    onClick={() => setCausalConfig((prev) => ({ ...prev, corrModel: cm.value }))}
+                    className={`rounded-sm border px-2 py-1 text-[11px] font-medium transition ${
+                      (causalConfig.corrModel ?? "standing") === cm.value
+                        ? "border-[#0f766e] bg-[#f0fdfa] text-[#0f766e] dark:border-teal-500 dark:bg-teal-950/50 dark:text-teal-300"
+                        : "border-[#cbd2d9] bg-white text-[#52606d] hover:border-[#334e68] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-300"
+                    }`}
+                  >
+                    {cm.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Fluid Basis Mode Selector */}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-[#52606d] dark:text-slate-400">Fluid Basis:</span>
@@ -281,6 +329,11 @@ export const AuxiliaryPanel: React.FC = () => {
               <div className="font-mono text-[10.5px] text-[#334e68] dark:text-slate-300">
                 Window Allocation Δ: Oil <strong>{sum.cumOilDeltaSbbl >= 0 ? "+" : ""}{(sum.cumOilDeltaSbbl * (unitSystem === "si" ? BBL_TO_M3 : 1)).toFixed(2)} {unitSystem === "si" ? "Sm³" : "SBBL"}</strong> · Water <strong>{sum.cumWaterDeltaSbbl >= 0 ? "+" : ""}{(sum.cumWaterDeltaSbbl * (unitSystem === "si" ? BBL_TO_M3 : 1)).toFixed(2)} {unitSystem === "si" ? "Sm³" : "SBBL"}</strong> · Gas <strong>{sum.cumGasDeltaMscf >= 0 ? "+" : ""}{(sum.cumGasDeltaMscf * (unitSystem === "si" ? FT3_TO_M3 : 1)).toFixed(2)} {unitSystem === "si" ? "kSm³" : "MSCF"}</strong>
               </div>
+              {sum.engineVersion === "v4.1" && (
+                <div className="font-mono text-[10.5px] text-[#102a43] dark:text-slate-200">
+                  v4.1 Laplace 90% CI: Gas <strong>±{(sum.avgGasCi90Pct ?? 0).toFixed(2)}%</strong> · Oil <strong>±{(sum.avgOilCi90Pct ?? 0).toFixed(2)}%</strong> · Water <strong>±0.25%</strong> (0.00% HC bleed) · Guards: Wet-Gas <strong>{sum.wetGasCount ?? 0}</strong> | Transient Hold <strong>{sum.transientHoldCount ?? 0}</strong> | Gas-Dens <strong>{sum.gasDensityGuardCount ?? 0}</strong> | Bound Hits <strong>{sum.boundHitCount ?? 0}</strong>
+                </div>
+              )}
               <div className="flex items-center gap-1.5 text-[#0f766e] dark:text-teal-300">
                 <ShieldCheck size={13} />
                 <span>{sum.waterColumnReason}</span>
@@ -294,7 +347,7 @@ export const AuxiliaryPanel: React.FC = () => {
             </div>
           ) : (
             <div className="rounded-sm border border-dashed border-[#cbd2d9] bg-[#f8fafc] px-3 py-2 text-[11px] text-[#52606d] dark:border-slate-700 dark:bg-[#1a2028] dark:text-slate-400">
-              Engine v2.2 is currently idle (0 ms overhead). Toggle <strong>Engine v2.2: ON</strong> in the top bar or above to inspect live Zero-Bias fluid inference and guarded mass-balance KPIs.
+              Causal Engine is currently idle (0 ms overhead). Toggle <strong>Engine {(causalConfig.engineVersion ?? "v4.1")}: ON</strong> in the top bar or above to inspect live Zero-Bias fluid inference and guarded mass-balance KPIs.
             </div>
           )}
         </div>
