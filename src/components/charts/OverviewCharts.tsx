@@ -35,7 +35,8 @@ import ChartCard from "../ChartCard";
 import { AxisUnitHeader } from "./AxisUnitHeader";
 
 export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem, themeMode, brushRangeMs, setBrushRangeMs, causalEngineEnabled, causalByIdx } = useAppData();
+  const { unitSystem, themeMode, brushRangeMs, setBrushRangeMs, causalEngineEnabled, causalByIdx, causalConfig } = useAppData();
+  const engineTag = (causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1";
   const [seriesMode, setSeriesMode] = useState<"bars" | "lines">("bars");
   const { colors, tooltipStyle } = getChartTheme(themeMode);
 
@@ -105,7 +106,7 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
         (seriesMode === "bars"
           ? `Std. Oil & Water (${liqUnit}, ${isBucketed ? "time-binned bars" : "bars"}) with Std. Gas (${gasUnit}, line)`
           : `Std. Oil & Water (${liqUnit}, lines) with Std. Gas (${gasUnit}, line)`) +
-        (causalEngineEnabled ? " · Dashed overlay: Engine v2.2 Corrected Oil, Water & Gas" : "")
+        (causalEngineEnabled ? ` · Dashed overlay: ${engineTag} Corrected Oil, Water & Gas` : "")
       }
       actions={
         <div className="flex items-center rounded-sm border border-[#cbd2d9] bg-white p-0.5 text-[11px] dark:border-slate-600 dark:bg-[#262f3a]">
@@ -193,7 +194,7 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
                 yAxisId="liq"
                 type="monotone"
                 dataKey="oilCorr"
-                name={`Engine v2.2 Oil (${liqUnit})`}
+                name={`${engineTag} Oil (${liqUnit})`}
                 stroke={colors.teal}
                 strokeWidth={2}
                 strokeDasharray="5 3"
@@ -204,7 +205,7 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
                 yAxisId="liq"
                 type="monotone"
                 dataKey="waterCorr"
-                name={`Engine v2.2 Water (${liqUnit})`}
+                name={`${engineTag} Water (${liqUnit})`}
                 stroke={colors.purple}
                 strokeWidth={2}
                 strokeDasharray="5 3"
@@ -215,7 +216,7 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
                 yAxisId="gas"
                 type="monotone"
                 dataKey="gasCorr"
-                name={`Engine v2.2 Gas (${gasUnit})`}
+                name={`${engineTag} Gas (${gasUnit})`}
                 stroke={colors.accent}
                 strokeWidth={2}
                 strokeDasharray="5 3"
@@ -251,7 +252,8 @@ export const ProductionTimelineChart: React.FC<{ data: DerivedRow[] }> = ({ data
 };
 
 export const GvfWatercutChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { aux, themeMode, causalEngineEnabled, causalByIdx } = useAppData();
+  const { aux, themeMode, causalEngineEnabled, causalByIdx, causalConfig } = useAppData();
+  const engineTag = (causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1";
   const { colors, tooltipStyle } = getChartTheme(themeMode);
   const spanMin =
     data.length > 1
@@ -278,7 +280,7 @@ export const GvfWatercutChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
       title="Actual GVF vs Standard Watercut"
       subtitle={
         "Dual-axis phase fraction stability with wet-gas & lab BS&W limits" +
-        (causalEngineEnabled ? " · Dashed overlay: Engine v2.2 Watercut (%)" : "")
+        (causalEngineEnabled ? ` · Dashed overlay: ${engineTag} Watercut (%)` : "")
       }
     >
       <ResponsiveContainer width="100%" height={305}>
@@ -349,7 +351,7 @@ export const GvfWatercutChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
               yAxisId="wc"
               type="monotone"
               dataKey="wcCorr"
-              name="Engine v2.2 WC (%)"
+              name={`${engineTag} WC (%)`}
               stroke={colors.purple}
               strokeWidth={2}
               strokeDasharray="5 3"

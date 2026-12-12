@@ -38,7 +38,8 @@ const numFormatter = (v: unknown): string => (typeof v === "number" ? String(rou
 const numFormatter3 = (v: unknown): string => (typeof v === "number" ? String(round(v, 3)) : String(v ?? ""));
 
 export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem, themeMode, causalEngineEnabled, causalByIdx } = useAppData();
+  const { unitSystem, themeMode, causalEngineEnabled, causalByIdx, causalConfig } = useAppData();
+  const engineTag = (causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1";
   const { colors, tooltipStyle } = getChartTheme(themeMode);
   const isSi = unitSystem === "si";
   const liqFactor = isSi ? BBL_TO_M3 : 1;
@@ -66,7 +67,7 @@ export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ dat
       title="Actual vs Standard Oil Rate"
       subtitle={
         "Point-by-point comparison reflecting PVT shrinkage factor (Bo) between in-situ and standard volumes" +
-        (causalEngineEnabled ? " · Dashed overlay: Engine v2.2 Std. Oil" : "")
+        (causalEngineEnabled ? ` · Dashed overlay: ${engineTag} Std. Oil` : "")
       }
     >
       <ResponsiveContainer width="100%" height={305}>
@@ -108,7 +109,7 @@ export const ActualVsStandardOilChart: React.FC<{ data: DerivedRow[] }> = ({ dat
             <Line
               type="monotone"
               dataKey="standardCorr"
-              name={`Engine v2.2 Std. Oil (${liqUnit})`}
+              name={`${engineTag} Std. Oil (${liqUnit})`}
               stroke={colors.teal}
               strokeWidth={2}
               strokeDasharray="5 3"

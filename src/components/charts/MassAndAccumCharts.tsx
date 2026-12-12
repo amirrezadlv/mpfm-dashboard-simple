@@ -28,7 +28,8 @@ import ChartCard from "../ChartCard";
 import { AxisUnitHeader } from "./AxisUnitHeader";
 
 export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { unitSystem, themeMode, causalEngineEnabled, causalByIdx } = useAppData();
+  const { unitSystem, themeMode, causalEngineEnabled, causalByIdx, causalConfig } = useAppData();
+  const engineTag = (causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1";
   const { colors, tooltipStyle } = getChartTheme(themeMode);
   const isSi = unitSystem === "si";
   const liqFactor = isSi ? BBL_TO_M3 : 1;
@@ -118,7 +119,7 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
           ? `Direct MPFM accumulator channels: Std. Accum. Oil/Water (${liqUnit}) & Gas (${gasUnit})`
           : `Time-integrated cumulative volumes: Oil/Water (${liqUnit}) & Gas (${gasUnit})`) +
         (causalEngineEnabled
-          ? ` · Engine v2.2 ΔOil: ${deltaOilDisp >= 0 ? "+" : ""}${deltaOilDisp} ${liqUnit}, ΔWater: ${deltaWatDisp >= 0 ? "+" : ""}${deltaWatDisp} ${liqUnit}, ΔGas: ${deltaGasDisp >= 0 ? "+" : ""}${deltaGasDisp} ${gasUnit}`
+          ? ` · ${engineTag} ΔOil: ${deltaOilDisp >= 0 ? "+" : ""}${deltaOilDisp} ${liqUnit}, ΔWater: ${deltaWatDisp >= 0 ? "+" : ""}${deltaWatDisp} ${liqUnit}, ΔGas: ${deltaGasDisp >= 0 ? "+" : ""}${deltaGasDisp} ${gasUnit}`
           : "")
       }
     >
@@ -153,7 +154,7 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
                 yAxisId="liq"
                 type="monotone"
                 dataKey="cumOilCorr"
-                name={`Engine v2.2 Cum. Oil (${liqUnit})`}
+                name={`${engineTag} Cum. Oil (${liqUnit})`}
                 stroke={colors.teal}
                 strokeWidth={2}
                 strokeDasharray="5 3"
@@ -164,7 +165,7 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
                 yAxisId="liq"
                 type="monotone"
                 dataKey="cumWaterCorr"
-                name={`Engine v2.2 Cum. Water (${liqUnit})`}
+                name={`${engineTag} Cum. Water (${liqUnit})`}
                 stroke={colors.purple}
                 strokeWidth={2}
                 strokeDasharray="5 3"
@@ -175,7 +176,7 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
                 yAxisId="gas"
                 type="monotone"
                 dataKey="cumGasCorrDisp"
-                name={`Engine v2.2 Cum. Gas (${gasUnit})`}
+                name={`${engineTag} Cum. Gas (${gasUnit})`}
                 stroke={colors.accent}
                 strokeWidth={2}
                 strokeDasharray="5 3"
@@ -192,7 +193,8 @@ export const CumulativeVolumeChart: React.FC<{ data: DerivedRow[] }> = ({ data }
 };
 
 export const MassBalanceChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => {
-  const { themeMode, causalEngineEnabled, causalByIdx } = useAppData();
+  const { themeMode, causalEngineEnabled, causalByIdx, causalConfig } = useAppData();
+  const engineTag = (causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1";
   const { colors, tooltipStyle } = getChartTheme(themeMode);
   const spanMin =
     data.length > 1
@@ -230,7 +232,7 @@ export const MassBalanceChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
       title="Mass Rate Breakdown & Conservation Audit"
       subtitle={
         "Phase mass rates (t/d) and Standard vs. Actual total mass conservation check" +
-        (causalEngineEnabled ? " · Teal line: Engine v2.2 Reconciled Std. Mass" : "")
+        (causalEngineEnabled ? ` · Teal line: ${engineTag} Reconciled Std. Mass` : "")
       }
     >
       {!hasMassChannels ? (
@@ -259,7 +261,7 @@ export const MassBalanceChart: React.FC<{ data: DerivedRow[] }> = ({ data }) => 
               <Line
                 type="monotone"
                 dataKey="corrTotT"
-                name="Engine v2.2 Std. Mass (t/d)"
+                name={`${engineTag} Std. Mass (t/d)`}
                 stroke={colors.teal}
                 strokeWidth={2}
                 dot={false}

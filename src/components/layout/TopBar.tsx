@@ -302,7 +302,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
               aria-expanded={exportOpen}
               aria-haspopup="menu"
               className="flex items-center gap-1 rounded-sm border border-[#cbd2d9] bg-white px-2 py-1 text-[11px] font-medium text-[#334e68] hover:border-[#334e68] hover:text-[#102a43] dark:border-slate-600 dark:bg-[#262f3a] dark:text-slate-200"
-              title="Export CSV: Raw 30-Col, Engine v2.2 Corrected 30-Col, Derived, or Full Audit"
+              title={`Export CSV: Raw 30-Col, ${(causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1"} Corrected 30-Col, Derived, or Full Audit`}
             >
               <Download size={12} />
               <span className="hidden sm:inline">Export CSV</span>
@@ -332,7 +332,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
                   }}
                   className="block w-full border-t border-[#e4e7ec] px-3 py-1.5 text-left text-[11px] text-[#0f766e] hover:bg-[#f0fdfa] dark:border-slate-700 dark:text-teal-300 dark:hover:bg-slate-700"
                 >
-                  <div className="font-semibold">Roxar 30-Col (Engine v2.2 Corrected)</div>
+                  <div className="font-semibold">Roxar 30-Col ({(causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1"} Corrected)</div>
                   <div className="text-[10px] text-[#52606d] dark:text-slate-400">Consistent corrected Qo, Qw (Col19 healed), Qg, WC &amp; masses</div>
                 </button>
                 <button
@@ -344,7 +344,7 @@ export const TopBar: React.FC<{ tab: string; onOpenMobileMenu?: () => void }> = 
                   className="block w-full border-t border-[#e4e7ec] px-3 py-1.5 text-left text-[11px] text-[#1d5fa7] hover:bg-[#eff6ff] dark:border-slate-700 dark:text-blue-300 dark:hover:bg-slate-700"
                 >
                   <div className="font-semibold">Full Audit Comparison CSV</div>
-                  <div className="text-[10px] text-[#52606d] dark:text-slate-400">Side-by-side Raw vs Engine v2.2 + 5-State &amp; multipliers</div>
+                  <div className="text-[10px] text-[#52606d] dark:text-slate-400">Side-by-side Raw vs {(causalConfig.engineVersion ?? "v4.1") === "v2.2" ? "Engine v2.2" : "Engine v4.1"} + 5-State &amp; multipliers</div>
                 </button>
                 <button
                   role="menuitem"

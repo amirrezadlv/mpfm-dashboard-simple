@@ -11,6 +11,7 @@ import { defaultAuxParams } from "../../data/defaultsAux";
 import {
   DEFAULT_CAUSAL_ENGINE_CONFIG,
   createIdleCausalResult,
+  evalUniversalBlackOilPvt,
   runAsmaryCausalEngineV21,
   summarizeCausalSubset,
 } from "../causalEngineV21";
@@ -297,8 +298,12 @@ describe("Asmary Zero-Bias Causal Engine v2.2.0", () => {
   });
 
   it("infers stock-tank API accurately via Standing thermodynamic inversion when mass columns are absent", () => {
-    const baseRows = buildFieldRows(diverseFields[4]).map((r) => ({
+    const spec = diverseFields[4];
+    const pvt = evalUniversalBlackOilPvt(spec.pBara, spec.tC, spec.api, 0.82, spec.brineRhoSc);
+    const liveOilDensity = (pvt.rhoOSc + pvt.rsSm3Sm3 * pvt.rhoGSc) / pvt.bo;
+    const baseRows = buildFieldRows(spec).map((r) => ({
       ...r,
+      oilDensity: liveOilDensity,
       stdOilMass: null,
       stdWaterMass: null,
       stdGasMass: null,
